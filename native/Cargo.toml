@@ -1,0 +1,40 @@
+[package]
+name = "explorer-stl"
+version = "1.5.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+base64 = "0.22"
+fast_image_resize = { version = "5.5", default-features = false, features = ["only_u8x4"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+memchr = "2"
+zip = { version = "6.0", default-features = false, features = ["deflate"] }
+quick-xml = { version = "0.41", default-features = false }
+# scripts/build-native.ps1 retrieves the pinned SolidCraft and SolidCore crates.
+solidcraft-viewport = { path = "../artifacts/rust-preview/solidcraft-src/crates/viewport" }
+solidcore-step = { path = "../artifacts/rust-preview/solidcraft-src/solidcore/crates/solidcore-step" }
+solidcore-record = { path = "../artifacts/rust-preview/solidcraft-src/solidcore/crates/solidcore-record" }
+solidcore-ops = { path = "../artifacts/rust-preview/solidcraft-src/solidcore/crates/solidcore-ops" }
+solidcore-tess = { package = "preview-tess", path = "tess" }
+cad-values = { path = "../artifacts/rust-preview/solidcraft-src/solidcore/crates/cad-values" }
+cad-mesh = { path = "../artifacts/rust-preview/solidcraft-src/solidcore/crates/cad-mesh", optional = true }
+
+[features]
+# Same Shell adapter and decoders, but delegate pixel generation to SolidCraft.
+reference = ["dep:cad-mesh"]
+
+[target.'cfg(windows)'.dependencies]
+blake3 = "1"
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem"] }
+windows-core = "0.62.2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 16
+strip = "symbols"

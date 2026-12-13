@@ -6,7 +6,7 @@ using System.Text;
 
 namespace Explorer3DPreview.Benchmarks;
 
-internal static class Fixtures
+internal static partial class Fixtures
 {
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
     private static readonly Vector3[] Corners =
@@ -21,7 +21,7 @@ internal static class Fixtures
         new[]{2,3,7}, new[]{2,7,6}, new[]{3,0,4}, new[]{3,4,7}
     };
 
-    internal static List<RenderCase> Create(string directory)
+    internal static List<RenderCase> Create(string directory, bool includeLargeMeshes = false)
     {
         // Never accept user models or reuse a populated directory. Only synthetic fixtures are written.
         if (Directory.Exists(directory) && Directory.EnumerateFileSystemEntries(directory).Any())
@@ -77,6 +77,14 @@ internal static class Fixtures
             "#6=VERTEX_POINT('',#5);\n#7=CIRCLE('',#4,5.);\n#8=EDGE_CURVE('',#6,#6,#7,.T.);\n" +
             "ENDSEC;\nEND-ISO-10303-21;"));
         Add("invalid-stl", ".stl", p => File.WriteAllText(p, "solid broken\nvertex 0 x 0\nendsolid"), false);
+        // Keep the routine managed CI workload small. These cases are opt-in.
+        if (includeLargeMeshes)
+        {
+            Add("sphere-1500k", ".stl", p => WriteSphere(p, 751, 1000), true, 256, 1024);
+            Add("sphere-3000k", ".stl", p => WriteSphere(p, 1001, 1500), true, 256, 1024);
+            Add("grid-300", ".3mf", p => WriteGrid(p, 300), true, 256, 1024);
+            Add("grid-590", ".3mf", p => WriteGrid(p, 590), true, 256, 1024);
+        }
         return cases;
     }
 
@@ -112,7 +120,11 @@ internal static class Fixtures
     {
         var normal = Vector3.Cross(b-a, c-a);
         normal = normal.LengthSquared() > 1e-12f ? Vector3.Normalize(normal) : Vector3.UnitZ;
-        foreach (var v in new[] { normal, a, b, c }) { writer.Write(v.X); writer.Write(v.Y); writer.Write(v.Z); }
+        void Write(Vector3 v) { writer.Write(v.X); writer.Write(v.Y); writer.Write(v.Z); }
+        Write(normal);
+        Write(a);
+        Write(b);
+        Write(c);
         writer.Write((ushort)0);
     }
 
@@ -149,6 +161,39 @@ internal static class Fixtures
                 if (lat>0) WriteTriangle(writer,a,c,b);
                 if (lat<latitudes-1) WriteTriangle(writer,b,c,d);
             }
+    }
+
+    // A continuous height field with two triangles per cell. Generate XML
+    // directly into the ZIP so creating a stress case has bounded memory use.
+    private static void WriteGrid(string file, int n, bool tube = false)
+    {
+        using var archive = ZipFile.Open(file, ZipArchiveMode.Create);
+        var entry = archive.CreateEntry("3D/3dmodel.model", CompressionLevel.Fastest);
+        entry.LastWriteTime = new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(false), 65536);
+        writer.Write("<model xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">" +
+            "<resources><object id=\"1\"><mesh><vertices>\n");
+        for (int y = 0; y <= n; y++)
+        for (int x = 0; x <= n; x++)
+        {
+            if (tube)
+            {
+                var angle = x * 2 * Math.PI / n;
+                writer.Write(FormattableString.Invariant($"<vertex x=\"{10*Math.Cos(angle):F5}\" y=\"{10*Math.Sin(angle):F5}\" z=\"{16.0*y/n:F5}\"/>\n"));
+                continue;
+            }
+            var z = n * 0.1 * Math.Sin(x * 8.0 / n) * Math.Cos(y * 9.0 / n);
+            writer.Write(FormattableString.Invariant($"<vertex x=\"{x}\" y=\"{y}\" z=\"{z:F4}\"/>\n"));
+        }
+        writer.Write("</vertices><triangles>\n");
+        for (int y = 0; y < n; y++)
+        for (int x = 0; x < n; x++)
+        {
+            int a = y * (n + 1) + x, b = a + 1, c = a + n + 1, d = c + 1;
+            writer.Write(FormattableString.Invariant($"<triangle v1=\"{a}\" v2=\"{b}\" v3=\"{c}\"/>\n"));
+            writer.Write(FormattableString.Invariant($"<triangle v1=\"{b}\" v2=\"{d}\" v3=\"{c}\"/>\n"));
+        }
+        writer.Write("</triangles></mesh></object></resources><build><item objectid=\"1\"/></build></model>");
     }
 
     private static void WriteThreeMf(string file, bool preview)

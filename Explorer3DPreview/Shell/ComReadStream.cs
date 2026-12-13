@@ -1,58 +1,104 @@
-using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 
 namespace Explorer3DPreview.Shell;
 
 internal sealed class ComReadStream : Stream
 {
+    private const int BufferSize = 64 * 1024;
     private readonly IStream _stream;
+    private readonly byte[] _buffer;
+    private long _position;
+    private long _bufferStart;
+    private int _bufferLength;
 
-    internal ComReadStream(IStream stream) => _stream = stream;
+    internal ComReadStream(IStream stream)
+    {
+        _stream = stream;
+        stream.Stat(out var stat, 1);
+        if (stat.cbSize < 0) throw new IOException("Invalid Shell stream size.");
+        Length = stat.cbSize;
+        _buffer = new byte[(int)Math.Min(BufferSize, Length)];
+        _position = _bufferStart = SeekSource(0, SeekOrigin.Current);
+    }
 
     public override bool CanRead => true;
     public override bool CanSeek => true;
     public override bool CanWrite => false;
-
-    public override long Length
-    {
-        get
-        {
-            _stream.Stat(out var stat, 1);
-            return stat.cbSize;
-        }
-    }
+    public override long Length { get; }
 
     public override long Position
     {
-        get => Seek(0, SeekOrigin.Current);
+        get => _position;
         set => Seek(value, SeekOrigin.Begin);
     }
 
     public override int Read(byte[] buffer, int offset, int count)
     {
-        if (buffer is null) throw new ArgumentNullException(nameof(buffer));
-        if (offset < 0 || count < 0 || offset + count > buffer.Length) throw new ArgumentOutOfRangeException();
-        var target = offset == 0 ? buffer : new byte[count];
-        var readPointer = Marshal.AllocCoTaskMem(sizeof(int));
-        try
+        ValidateBufferArguments(buffer, offset, count);
+        return Read(buffer.AsSpan(offset, count));
+    }
+
+    public override int Read(Span<byte> destination)
+    {
+        var total = 0;
+        while (total < destination.Length && _position < Length)
         {
-            _stream.Read(target, count, readPointer);
-            var read = Marshal.ReadInt32(readPointer);
-            if (offset != 0 && read > 0) Buffer.BlockCopy(target, 0, buffer, offset, read);
-            return read;
+            if (_position < _bufferStart || _position >= _bufferStart + _bufferLength)
+            {
+                Refill();
+                if (_bufferLength == 0) break;
+            }
+            var index = (int)(_position - _bufferStart);
+            var count = Math.Min(_bufferLength - index, destination.Length - total);
+            _buffer.AsSpan(index, count).CopyTo(destination[total..]);
+            total += count;
+            _position += count;
         }
-        finally { Marshal.FreeCoTaskMem(readPointer); }
+        return total;
+    }
+
+    public override int ReadByte()
+    {
+        Span<byte> value = stackalloc byte[1];
+        return Read(value) == 1 ? value[0] : -1;
+    }
+
+    private unsafe void Refill()
+    {
+        // The COM cursor stays at the end of the buffer while STL sampling skips records locally.
+        if (_position != _bufferStart + _bufferLength && SeekSource(_position, SeekOrigin.Begin) != _position)
+            throw new IOException("Shell stream did not seek to the requested position.");
+        _bufferStart = _position;
+        _bufferLength = 0;
+        var count = (int)Math.Min(_buffer.Length, Length - _position);
+        // IStream::Read writes a ULONG synchronously. A local avoids one
+        // unmanaged allocation on every refill, including short reads.
+        var read = 0;
+        _stream.Read(_buffer, count, (IntPtr)(&read));
+        if ((uint)read > (uint)count) throw new IOException("Invalid Shell stream read count.");
+        _bufferLength = read;
     }
 
     public override long Seek(long offset, SeekOrigin origin)
     {
-        var positionPointer = Marshal.AllocCoTaskMem(sizeof(long));
-        try
+        var start = origin switch
         {
-            _stream.Seek(offset, (int)origin, positionPointer);
-            return Marshal.ReadInt64(positionPointer);
-        }
-        finally { Marshal.FreeCoTaskMem(positionPointer); }
+            SeekOrigin.Begin => 0L,
+            SeekOrigin.Current => _position,
+            SeekOrigin.End => Length,
+            _ => throw new ArgumentOutOfRangeException(nameof(origin))
+        };
+        if (offset < -start || offset > long.MaxValue - start)
+            throw new IOException("Invalid stream position.");
+        return _position = start + offset;
+    }
+
+    private unsafe long SeekSource(long offset, SeekOrigin origin)
+    {
+        long position = -1;
+        _stream.Seek(offset, (int)origin, (IntPtr)(&position));
+        if (position < 0) throw new IOException("Invalid Shell stream position.");
+        return position;
     }
 
     public override void Flush() { }

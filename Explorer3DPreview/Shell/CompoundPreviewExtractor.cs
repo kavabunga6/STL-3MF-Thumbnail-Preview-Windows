@@ -8,156 +8,175 @@ internal static class CompoundPreviewExtractor
     private const int StgmReadShareExclusive = 0x10;
     private const int StorageType = 1;
     private const int StreamType = 2;
-    private const int MaximumStreams = 256;
+    private const int MaximumEntries = 256;
     private const long MaximumStreamBytes = 24L * 1024 * 1024;
+    private const long MaximumScanBytes = 64L * 1024 * 1024;
 
     internal static Bitmap? TryExtract(string path)
     {
         if (!File.Exists(path)) return null;
         IStorage? storage = null;
+        var scan = new Scan();
         try
         {
             if (StgOpenStorage(path, null, StgmReadShareExclusive, IntPtr.Zero, 0, out storage) != 0 || storage is null)
                 return null;
-
-            var candidates = new List<(string Name, byte[] Bytes)>();
-            Enumerate(storage, string.Empty, candidates, 0);
-            Bitmap? best = null;
-            long bestArea = 0;
-            foreach (var candidate in candidates
-                         .OrderByDescending(item => item.Name.Contains("preview", StringComparison.OrdinalIgnoreCase)))
-            {
-                using var image = DecodeImage(candidate.Bytes);
-                if (image is null) continue;
-                var area = (long)image.Width * image.Height;
-                if (area <= bestArea) continue;
-                best?.Dispose();
-                best = new Bitmap(image);
-                bestArea = area;
-            }
-            return best;
+            scan.Visit(storage, 0);
+            var result = scan.Best;
+            scan.Best = null; // Transfer ownership only on success.
+            return result;
         }
-        catch
-        {
-            return null;
-        }
+        catch { return null; }
         finally
         {
-            if (storage is not null && Marshal.IsComObject(storage)) Marshal.FinalReleaseComObject(storage);
+            scan.Best?.Dispose();
+            Release(storage);
+        }
+    }
+
+    private static void Release(object? owned)
+    {
+        if (owned is not null && Marshal.IsComObject(owned)) Marshal.ReleaseComObject(owned);
+    }
+
+    // Only keep the winning image. The limits apply to the entire storage
+    // tree, including streams that contain no decodable preview.
+    private sealed class Scan
+    {
+        private int _remaining = MaximumEntries;
+        private long _bytes = MaximumScanBytes;
+        private bool _preferred;
+        internal Bitmap? Best;
+
+        internal void Visit(IStorage storage, int depth)
+        {
+            IEnumStatStg? enumerator = null;
+            try
+            {
+                if (storage.EnumElements(0, IntPtr.Zero, 0, out enumerator) != 0 || enumerator is null)
+                    return;
+                var entries = new STATSTG[1];
+                var children = new List<STATSTG>();
+                while (_remaining > 0 && enumerator.Next(1, entries, out var fetched) == 0 && fetched == 1)
+                {
+                    _remaining--;
+                    if (!string.IsNullOrEmpty(entries[0].pwcsName)) children.Add(entries[0]);
+                }
+                // Read named previews first so large unrelated streams cannot exhaust the byte budget.
+                foreach (var entry in children.OrderByDescending(e => Preferred(e.pwcsName)))
+                {
+                    if (_bytes <= 0) break;
+                    if (entry.type == StreamType && entry.cbSize is > 0 and <= MaximumStreamBytes &&
+                        entry.cbSize <= _bytes)
+                    {
+                        ReadCandidate(storage, entry);
+                    }
+                    else if (entry.type == StorageType && depth < 4 && _remaining > 0)
+                    {
+                        IStorage? child = null;
+                        try
+                        {
+                            if (storage.OpenStorage(entry.pwcsName, IntPtr.Zero, StgmReadShareExclusive,
+                                IntPtr.Zero, 0, out child) == 0 && child is not null) Visit(child, depth + 1);
+                        }
+                        finally { Release(child); }
+                    }
+                }
+            }
+            finally { Release(enumerator); }
+        }
+
+        private static bool Preferred(string name) => name.Contains("preview", StringComparison.OrdinalIgnoreCase);
+
+        private void ReadCandidate(IStorage storage, STATSTG entry)
+        {
+            IStream? stream = null;
+            Bitmap? candidate = null;
+            try
+            {
+                if (storage.OpenStream(entry.pwcsName, IntPtr.Zero, StgmReadShareExclusive, 0, out stream) != 0 ||
+                    stream is null) return;
+                _bytes -= entry.cbSize;
+                using var input = new ComReadStream(stream);
+                if (input.Length != entry.cbSize) return;
+                candidate = TryExtractRaw(input);
+                if (candidate is null) return;
+                var preferred = Preferred(entry.pwcsName);
+                var area = (long)candidate.Width * candidate.Height;
+                var bestArea = Best is null ? 0 : (long)Best.Width * Best.Height;
+                if (area < bestArea || (area == bestArea && (_preferred || !preferred))) return;
+                Best?.Dispose();
+                Best = candidate;
+                _preferred = preferred;
+                candidate = null;
+            }
+            catch (Exception ex) when (ex is IOException or COMException)
+            {
+                // A damaged member does not invalidate other storage entries.
+            }
+            finally
+            {
+                candidate?.Dispose();
+                Release(stream);
+            }
         }
     }
 
     internal static Bitmap? TryExtractRaw(Stream stream)
     {
-        if (!stream.CanSeek || stream.Length <= 0 || stream.Length > 64L * 1024 * 1024) return null;
         try
         {
+            if (!stream.CanSeek || stream.Length is <= 0 or > MaximumScanBytes) return null;
             stream.Position = 0;
             var bytes = new byte[(int)stream.Length];
             var offset = 0;
             while (offset < bytes.Length)
             {
                 var read = stream.Read(bytes, offset, bytes.Length - offset);
-                if (read <= 0) break;
+                if (read <= 0 || read > bytes.Length - offset) return null;
                 offset += read;
             }
-            return DecodeImage(offset == bytes.Length ? bytes : bytes[..offset]);
+            return DecodeImage(bytes);
         }
         catch { return null; }
     }
-
-    private static void Enumerate(IStorage storage, string prefix,
-        List<(string Name, byte[] Bytes)> candidates, int depth)
-    {
-        if (depth > 4 || candidates.Count >= MaximumStreams) return;
-        if (storage.EnumElements(0, IntPtr.Zero, 0, out var enumerator) != 0 || enumerator is null) return;
-        try
-        {
-            var entries = new STATSTG[1];
-            while (candidates.Count < MaximumStreams && enumerator.Next(1, entries, out var fetched) == 0 && fetched == 1)
-            {
-                var entry = entries[0];
-                if (entry.type == StreamType && entry.cbSize > 0 && entry.cbSize <= MaximumStreamBytes &&
-                    storage.OpenStream(entry.pwcsName, IntPtr.Zero, StgmReadShareExclusive, 0, out var stream) == 0)
-                {
-                    try
-                    {
-                        var bytes = ReadStream(stream, (int)entry.cbSize);
-                        if (LooksInteresting(entry.pwcsName, bytes)) candidates.Add(($"{prefix}{entry.pwcsName}", bytes));
-                    }
-                    finally
-                    {
-                        if (Marshal.IsComObject(stream)) Marshal.FinalReleaseComObject(stream);
-                    }
-                }
-                else if (entry.type == StorageType && depth < 4 &&
-                         storage.OpenStorage(entry.pwcsName, IntPtr.Zero, StgmReadShareExclusive,
-                             IntPtr.Zero, 0, out var child) == 0)
-                {
-                    try { Enumerate(child, $"{prefix}{entry.pwcsName}/", candidates, depth + 1); }
-                    finally
-                    {
-                        if (Marshal.IsComObject(child)) Marshal.FinalReleaseComObject(child);
-                    }
-                }
-            }
-        }
-        finally
-        {
-            if (Marshal.IsComObject(enumerator)) Marshal.FinalReleaseComObject(enumerator);
-        }
-    }
-
-    private static byte[] ReadStream(IStream stream, int length)
-    {
-        var result = new byte[length];
-        var readPointer = Marshal.AllocCoTaskMem(sizeof(int));
-        try
-        {
-            var offset = 0;
-            while (offset < result.Length)
-            {
-                var chunkLength = Math.Min(1024 * 1024, result.Length - offset);
-                var chunk = new byte[chunkLength];
-                stream.Read(chunk, chunkLength, readPointer);
-                var read = Marshal.ReadInt32(readPointer);
-                if (read <= 0) break;
-                Buffer.BlockCopy(chunk, 0, result, offset, read);
-                offset += read;
-            }
-            return offset == result.Length ? result : result[..offset];
-        }
-        finally { Marshal.FreeCoTaskMem(readPointer); }
-    }
-
-    private static bool LooksInteresting(string name, byte[] bytes) =>
-        name.Contains("preview", StringComparison.OrdinalIgnoreCase) ||
-        FindImageStart(bytes) >= 0;
 
     internal static Bitmap? DecodeImage(byte[] bytes)
     {
-        if (bytes.Length < 16) return null;
-        var start = FindImageStart(bytes);
-        if (start < 0) return null;
-        try
+        // Compound data can contain coincidental signatures before the real
+        // image. Progress past them, with a bound on decoder invocations.
+        var offset = 0;
+        for (var attempt = 0; attempt < 16; ++attempt)
         {
-            using var stream = new MemoryStream(bytes, start, bytes.Length - start, writable: false);
-            using var image = Image.FromStream(stream, useEmbeddedColorManagement: false, validateImageData: true);
-            if (image.Width < 8 || image.Height < 8 || (long)image.Width * image.Height > 64_000_000) return null;
-            return new Bitmap(image);
+            var start = FindImageStart(bytes, offset);
+            if (start < 0) return null;
+            offset = start + 1;
+            try
+            {
+                using var stream = new MemoryStream(bytes, start, bytes.Length - start, writable: false);
+                using var image = Image.FromStream(stream, useEmbeddedColorManagement: false, validateImageData: false);
+                if (image.Width < 8 || image.Height < 8 || (long)image.Width * image.Height > 64_000_000) continue;
+                return new Bitmap(image);
+            }
+            catch (Exception ex) when (ex is ArgumentException or ExternalException or OutOfMemoryException)
+            {
+                // GDI+ also reports malformed image headers as OutOfMemoryException.
+            }
         }
-        catch { return null; }
+        return null;
     }
 
-    private static int FindImageStart(byte[] bytes)
+    private static int FindImageStart(byte[] bytes, int offset)
     {
-        for (var index = 0; index <= bytes.Length - 8; index++)
+        for (var index = offset; index <= bytes.Length - 16; index++)
         {
             if (bytes[index] == 0x89 && bytes[index + 1] == 0x50 && bytes[index + 2] == 0x4E &&
                 bytes[index + 3] == 0x47 && bytes[index + 4] == 0x0D && bytes[index + 5] == 0x0A &&
                 bytes[index + 6] == 0x1A && bytes[index + 7] == 0x0A) return index;
             if (bytes[index] == 0xFF && bytes[index + 1] == 0xD8 && bytes[index + 2] == 0xFF) return index;
-            if (bytes[index] == 0x42 && bytes[index + 1] == 0x4D) return index;
+            if (bytes[index] == 0x42 && bytes[index + 1] == 0x4D &&
+                BitConverter.ToUInt32(bytes, index + 10) is >= 26 and <= 16_777_216 &&
+                bytes[index + 14] is 12 or 40 or 52 or 56 or 64 or 108 or 124) return index;
             if (bytes[index] == 0x47 && bytes[index + 1] == 0x49 && bytes[index + 2] == 0x46 &&
                 bytes[index + 3] == 0x38) return index;
         }
@@ -169,7 +188,7 @@ internal static class CompoundPreviewExtractor
         IntPtr exclude, int reserved, out IStorage storage);
 
     [ComImport, Guid("0000000B-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IStorage
+    internal interface IStorage
     {
         [PreserveSig] int CreateStream([MarshalAs(UnmanagedType.LPWStr)] string name, int mode, int reserved1,
             int reserved2, out IStream stream);
@@ -196,7 +215,7 @@ internal static class CompoundPreviewExtractor
     }
 
     [ComImport, Guid("0000000D-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IEnumStatStg
+    internal interface IEnumStatStg
     {
         [PreserveSig] int Next(uint count,
             [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] STATSTG[] elements,

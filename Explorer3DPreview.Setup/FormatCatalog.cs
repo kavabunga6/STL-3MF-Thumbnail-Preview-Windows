@@ -7,16 +7,16 @@ internal static class FormatCatalog
     internal static readonly FormatOption[] All =
     {
         new("3D-печать — напрямую", ".stl", "STL"),
-        new("3D-печать — напрямую", ".3mf", "3D Manufacturing Format"),
+        new("3D-печать — напрямую", ".3mf", "3MF, превью слайсера или модель"),
         new("3D-печать — напрямую", ".obj", "Wavefront OBJ"),
         new("3D-печать — напрямую", ".ply", "Polygon File Format"),
         new("3D-печать — напрямую", ".amf", "Additive Manufacturing Format"),
         new("3D-печать — напрямую", ".off", "Object File Format"),
-        new("3D-печать — напрямую", ".gcode", "G-code траектории"),
+        new("3D-печать — напрямую", ".gcode", "G-code, превью слайсера или траектории"),
         new("3D-печать — напрямую", ".gco", "G-code (короткое расширение)"),
 
-        new("CAD — облегчённый предпросмотр", ".step", "STEP: сетка или каркас B-rep"),
-        new("CAD — облегчённый предпросмотр", ".stp", "STEP (короткое расширение)"),
+        new("CAD — SolidCore", ".step", "STEP, детали и сборки"),
+        new("CAD — SolidCore", ".stp", "STEP (короткое расширение)"),
 
         new("SOLIDWORKS", ".sldprt", "Деталь SOLIDWORKS"),
         new("SOLIDWORKS", ".sdlprt", "Алиас/опечатка SLDPRT", false),

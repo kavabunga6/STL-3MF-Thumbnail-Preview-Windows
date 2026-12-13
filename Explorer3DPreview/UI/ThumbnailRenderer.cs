@@ -10,11 +10,25 @@ internal static class ThumbnailRenderer
     private readonly record struct Projected(PointF A, PointF B, PointF C, float Depth, int Shade);
     private readonly record struct ProjectedSegment(PointF A, PointF B, float Depth);
 
-    internal static Bitmap Render(MeshData mesh, int size)
+    private static Bitmap Draw(int size, Action<Graphics, int> paint)
     {
         size = Math.Clamp(size, 32, 1024);
         var bitmap = new Bitmap(size, size, PixelFormat.Format32bppArgb);
-        using var graphics = Graphics.FromImage(bitmap);
+        try
+        {
+            using var graphics = Graphics.FromImage(bitmap);
+            paint(graphics, size);
+            return bitmap;
+        }
+        catch
+        {
+            bitmap.Dispose();
+            throw;
+        }
+    }
+
+    internal static Bitmap Render(MeshData mesh, int requestedSize) => Draw(requestedSize, (graphics, size) =>
+    {
         graphics.SmoothingMode = size >= 96 ? SmoothingMode.AntiAlias : SmoothingMode.HighSpeed;
         graphics.Clear(Color.White);
         using (var background = new LinearGradientBrush(new Rectangle(0, 0, size, size),
@@ -55,20 +69,22 @@ internal static class ThumbnailRenderer
         }
         segments.Sort(static (left, right) => left.Depth.CompareTo(right.Depth));
 
-        var brushes = Enumerable.Range(0, 32).Select(index =>
-        {
-            var factor = index / 31f;
-            return new SolidBrush(Color.FromArgb(
-                Math.Clamp((int)(28 + factor * 45), 0, 255),
-                Math.Clamp((int)(115 + factor * 92), 0, 255),
-                Math.Clamp((int)(162 + factor * 82), 0, 255)));
-        }).ToArray();
+        var brushes = new SolidBrush[32];
         using var edge = new Pen(Color.FromArgb(70, 20, 48, 64), Math.Max(0.5f, size / 420f));
         try
         {
+            for (var index = 0; index < brushes.Length; index++)
+            {
+                var factor = index / 31f;
+                brushes[index] = new SolidBrush(Color.FromArgb(
+                    (int)(28 + factor * 45), (int)(115 + factor * 92), (int)(162 + factor * 82)));
+            }
+            var points = new PointF[3];
             foreach (var triangle in triangles)
             {
-                var points = new[] { triangle.A, triangle.B, triangle.C };
+                points[0] = triangle.A;
+                points[1] = triangle.B;
+                points[2] = triangle.C;
                 graphics.FillPolygon(brushes[triangle.Shade], points);
                 if (mesh.Triangles.Count <= 20_000 && size >= 64) graphics.DrawPolygon(edge, points);
             }
@@ -96,16 +112,12 @@ internal static class ThumbnailRenderer
         }
         finally
         {
-            foreach (var brush in brushes) brush.Dispose();
+            foreach (var brush in brushes) brush?.Dispose();
         }
-        return bitmap;
-    }
+    });
 
-    internal static Bitmap FitImage(Image source, int size)
+    internal static Bitmap FitImage(Image source, int requestedSize) => Draw(requestedSize, (graphics, size) =>
     {
-        size = Math.Clamp(size, 32, 1024);
-        var result = new Bitmap(size, size, PixelFormat.Format32bppArgb);
-        using var graphics = Graphics.FromImage(result);
         graphics.Clear(Color.White);
         graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
         graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
@@ -113,6 +125,5 @@ internal static class ThumbnailRenderer
         var width = Math.Max(1, (int)Math.Round(source.Width * scale));
         var height = Math.Max(1, (int)Math.Round(source.Height * scale));
         graphics.DrawImage(source, (size - width) / 2, (size - height) / 2, width, height);
-        return result;
-    }
+    });
 }

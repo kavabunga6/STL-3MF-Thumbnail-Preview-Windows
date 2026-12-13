@@ -1,10 +1,14 @@
-# Render regression checks
+# Managed renderer regression checks
+
+The workflow below compares the C# assemblies. For the Rust handlers in
+1.5.0, use the [native test guide](../native/README.md#build-and-verification)
+and [slicer tests](slicer-benchmarks.md#reproducing-the-checks).
 
 The Windows workflow runs for pull requests, pushes to `main`/`master`, and manual dispatches.
 It builds the PR merge result and its base commit, then runs the **same independent benchmark executable**
 against both renderer DLLs on one `windows-2022` runner. Using the merge result also brings the
 current test harness into PRs opened before the harness was added. Manual runs can set `candidate_ref`
-to a ref such as `refs/pull/4/merge` and `baseline_ref` to `main`. The renderer is never installed or registered
+to a branch or commit and `baseline_ref` to `main`. The renderer is never installed or registered
 with Explorer. The production renderer does not reference the benchmark project.
 
 ## What fails the check

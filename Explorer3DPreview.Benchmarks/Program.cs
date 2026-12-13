@@ -22,9 +22,22 @@ catch (Exception error) { Console.Error.WriteLine(error); return 1; }
 
 static int Run(string[] args)
 {
+    if (args.Length == 2 && args[0] == "--slicer-fixtures")
+    {
+        Fixtures.CreateSlicerFiles(Path.GetFullPath(args[1]));
+        return 0;
+    }
+    if (args.Length == 2 && args[0] == "--fixtures")
+    {
+        var folder = Path.GetFullPath(args[1]);
+        var generated = Fixtures.Create(folder, includeLargeMeshes: true);
+        Console.WriteLine($"Generated {generated.Count} read-only synthetic test files in {folder}.");
+        return 0;
+    }
     if (args.Length < 3 || args.Length > 5)
     {
         Console.Error.WriteLine("Usage: dotnet Explorer3DPreview.Benchmarks.dll <baseline.dll> <candidate.dll> <output-directory> [baseline-label] [candidate-label]");
+        Console.Error.WriteLine("       dotnet Explorer3DPreview.Benchmarks.dll --fixtures|--slicer-fixtures <empty-directory>");
         return 2;
     }
     if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Run on Windows x64 with .NET 6 Desktop Runtime.");

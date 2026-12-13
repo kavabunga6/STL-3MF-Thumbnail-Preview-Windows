@@ -18,27 +18,26 @@ internal static class ShellThumbnailReader
         [MarshalAs(UnmanagedType.LPWStr)] string path, IntPtr bindContext,
         ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory factory);
 
-    [DllImport("gdi32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DeleteObject(IntPtr handle);
-
     internal static Bitmap? TryLoad(string path, int size = 1400)
     {
+        IShellItemImageFactory? factory = null;
+        var handle = IntPtr.Zero;
         try
         {
             var iid = typeof(IShellItemImageFactory).GUID;
-            SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out var factory);
+            SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out factory);
             const uint thumbnailOnly = 0x8;
             const uint biggerSizeOk = 0x1;
-            var result = factory.GetImage(new NativeSize { Width = size, Height = size }, thumbnailOnly | biggerSizeOk, out var handle);
+            var result = factory.GetImage(new NativeSize { Width = size, Height = size }, thumbnailOnly | biggerSizeOk, out handle);
             if (result != 0 || handle == IntPtr.Zero) return null;
-            try
-            {
-                using var source = Image.FromHbitmap(handle);
-                return new Bitmap(source);
-            }
-            finally { DeleteObject(handle); }
+            using var source = Image.FromHbitmap(handle);
+            return new Bitmap(source);
         }
         catch { return null; }
+        finally
+        {
+            if (handle != IntPtr.Zero) NativeMethods.DeleteObject(handle);
+            if (factory is not null && Marshal.IsComObject(factory)) Marshal.ReleaseComObject(factory);
+        }
     }
 }

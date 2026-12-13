@@ -4,6 +4,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableComHosting>true</EnableComHosting>
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
@@ -11,6 +12,6 @@
     <PlatformTarget>x64</PlatformTarget>
     <AssemblyName>Explorer3DPreview</AssemblyName>
     <RootNamespace>Explorer3DPreview</RootNamespace>
-    <Version>1.2.5</Version>
+    <Version>1.5.0</Version>
   </PropertyGroup>
 </Project>

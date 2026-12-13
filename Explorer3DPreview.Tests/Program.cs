@@ -69,8 +69,10 @@ try
     TestInvalid(testDirectory);
     TestAdditionalFormats(testDirectory);
     TestStep(testDirectory);
+    ComReadStreamTests.Run();
     TestThumbnailProvider(testDirectory);
     TestEmbeddedImageDecoder();
+    CompoundPreviewTests.Run(testDirectory);
     Console.WriteLine("Все smoke-тесты форматов и Thumbnail Provider пройдены.");
     return 0;
 }
@@ -184,6 +186,10 @@ static void TestEmbeddedImageDecoder()
     using var stream = new MemoryStream();
     source.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
     var wrapped = new byte[stream.Length + 13];
+    // A fake signature can precede the real embedded thumbnail.
+    wrapped[0] = 0xff;
+    wrapped[1] = 0xd8;
+    wrapped[2] = 0xff;
     Buffer.BlockCopy(stream.ToArray(), 0, wrapped, 13, (int)stream.Length);
     using var decoded = CompoundPreviewExtractor.DecodeImage(wrapped);
     Assert(decoded is { Width: 64, Height: 48 }, "Embedded preview PNG decoder");

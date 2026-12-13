@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Reflection;
 using System.Text;
 
@@ -6,11 +7,13 @@ namespace Explorer3DPreview.Setup;
 
 internal static class Program
 {
-    internal static readonly string[] PayloadFiles =
+    private const string NativeLibrary = "Explorer3DPreview.Native.dll";
+    private static readonly string[] PayloadFiles =
     {
         "Explorer3DPreview.comhost.dll", "Explorer3DPreview.deps.json",
         "Explorer3DPreview.dll", "Explorer3DPreview.runtimeconfig.json",
-        "Explorer3DPreview.ico", "install.ps1", "uninstall.ps1"
+        NativeLibrary, "Explorer3DPreview.NOTICES.txt", "Explorer3DPreview.ico",
+        "install.ps1", "uninstall.ps1", "thumbnail-package.ps1"
     };
 
     [STAThread]
@@ -39,23 +42,31 @@ internal static class Program
         return 0;
     }
 
+    private static string Resource(string name) =>
+        name == NativeLibrary ? $"Payload.{name}.br" : $"Payload.{name}";
+
     internal static void ExtractPayload(string directory)
     {
         Directory.CreateDirectory(directory);
         var assembly = Assembly.GetExecutingAssembly();
         foreach (var file in PayloadFiles)
         {
-            using var source = assembly.GetManifestResourceStream($"Payload.{file}")
+            using var source = assembly.GetManifestResourceStream(Resource(file))
                 ?? throw new InvalidDataException($"В установщике отсутствует файл {file}.");
             using var destination = File.Create(Path.Combine(directory, file));
-            source.CopyTo(destination);
+            if (file == NativeLibrary)
+            {
+                using var decompressed = new BrotliStream(source, CompressionMode.Decompress);
+                decompressed.CopyTo(destination);
+            }
+            else source.CopyTo(destination);
         }
     }
 
     private static int VerifyPayload()
     {
         var names = Assembly.GetExecutingAssembly().GetManifestResourceNames();
-        return PayloadFiles.All(file => names.Contains($"Payload.{file}", StringComparer.Ordinal)) ? 0 : 2;
+        return PayloadFiles.All(file => names.Contains(Resource(file), StringComparer.Ordinal)) ? 0 : 2;
     }
 }
 
@@ -66,7 +77,13 @@ internal sealed class InstallerForm : Form
     private readonly ProgressBar _progress;
     private readonly Button _installButton;
     private readonly Button _closeButton;
+    private readonly Button[] _selectionActions;
+    private readonly Font _bodyFont = new("Segoe UI", 9f);
+    private readonly Font _titleFont = new("Segoe UI", 20f, FontStyle.Bold);
+    private readonly Font _descriptionFont = new("Segoe UI", 10.5f);
+    private readonly Icon? _appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
     private bool _updatingChecks;
+    private bool _installing;
 
     public InstallerForm()
     {
@@ -77,20 +94,20 @@ internal sealed class InstallerForm : Form
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.None;
-        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        Icon = _appIcon;
         BackColor = Color.FromArgb(245, 247, 250);
-        Font = new Font("Segoe UI", 9f);
+        Font = _bodyFont;
 
         var title = new Label
         {
             Text = "STL, 3MF & STEP Thumbnail Preview", Location = new Point(32, 24), Size = new Size(650, 38),
-            Font = new Font("Segoe UI", 20f, FontStyle.Bold), ForeColor = Color.FromArgb(25, 40, 56),
+            Font = _titleFont, ForeColor = Color.FromArgb(25, 40, 56),
             UseMnemonic = false
         };
         var description = new Label
         {
             Text = "Выберите форматы, для которых Проводник будет показывать миниатюры в списке файлов.",
-            Location = new Point(35, 70), Size = new Size(650, 25), Font = new Font("Segoe UI", 10.5f),
+            Location = new Point(35, 70), Size = new Size(650, 25), Font = _descriptionFont,
             ForeColor = Color.FromArgb(75, 88, 102)
         };
         _formats = new TreeView
@@ -105,14 +122,15 @@ internal sealed class InstallerForm : Form
         var selectAll = CreateSecondaryButton("Выбрать все", new Point(35, 458), new Size(110, 32));
         var recommended = CreateSecondaryButton("Рекомендуемые", new Point(153, 458), new Size(125, 32));
         var clear = CreateSecondaryButton("Снять все", new Point(286, 458), new Size(100, 32));
-        selectAll.Click += (_, _) => SetAll(true);
-        recommended.Click += (_, _) => SetRecommended();
-        clear.Click += (_, _) => SetAll(false);
+        _selectionActions = new[] { selectAll, recommended, clear };
+        selectAll.Click += (_, _) => SetSelection(_ => true);
+        recommended.Click += (_, _) => SetSelection(option => option.Recommended);
+        clear.Click += (_, _) => SetSelection(_ => false);
 
         var note = new Label
         {
-            Text = "Открытые сетки рендерятся локально. Для SOLIDWORKS/eDrawings извлекается встроенная миниатюра; " +
-                   "уже установленный штатный обработчик сохраняется. SOLIDWORKS не запускается.",
+            Text = "Сетки и STEP обрабатываются локально. Для SOLIDWORKS и eDrawings сохраняется штатный " +
+                   "обработчик. Если его нет, используется встроенная миниатюра файла.",
             Location = new Point(35, 495), Size = new Size(650, 38), ForeColor = Color.FromArgb(95, 108, 122)
         };
         _status = new Label
@@ -216,27 +234,46 @@ internal sealed class InstallerForm : Form
         finally { _updatingChecks = false; }
     }
 
-    private void SetAll(bool value)
+    private void SetSelection(Func<FormatOption, bool> selected)
     {
         _updatingChecks = true;
-        foreach (TreeNode parent in _formats.Nodes)
+        _formats.BeginUpdate();
+        try
         {
-            parent.Checked = value;
-            foreach (TreeNode child in parent.Nodes) child.Checked = value;
+            foreach (TreeNode parent in _formats.Nodes)
+            {
+                foreach (TreeNode child in parent.Nodes)
+                    child.Checked = child.Tag is FormatOption option && selected(option);
+                parent.Checked = parent.Nodes.Cast<TreeNode>().All(node => node.Checked);
+            }
         }
-        _updatingChecks = false;
+        finally
+        {
+            _updatingChecks = false;
+            _formats.EndUpdate();
+        }
     }
 
-    private void SetRecommended()
+    private void EnableSelection(bool enabled)
     {
-        _updatingChecks = true;
-        foreach (TreeNode parent in _formats.Nodes)
-        {
-            foreach (TreeNode child in parent.Nodes)
-                child.Checked = child.Tag is FormatOption option && option.Recommended;
-            parent.Checked = parent.Nodes.Cast<TreeNode>().All(node => node.Checked);
-        }
-        _updatingChecks = false;
+        _formats.Enabled = enabled;
+        foreach (var button in _selectionActions) button.Enabled = enabled;
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (_installing && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
+        base.OnFormClosing(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (!disposing) return;
+        _appIcon?.Dispose();
+        _bodyFont.Dispose();
+        _titleFont.Dispose();
+        _descriptionFont.Dispose();
     }
 
     private string[] SelectedExtensions() => _formats.Nodes.Cast<TreeNode>()
@@ -253,9 +290,11 @@ internal sealed class InstallerForm : Form
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
+        _installing = true;
         _installButton.Enabled = false;
         _closeButton.Enabled = false;
-        _formats.Enabled = false;
+        EnableSelection(false);
+        _status.ForeColor = Color.FromArgb(55, 72, 88);
         _progress.Visible = true;
         _status.Text = $"Установка обработчика для {selected.Length} расширений…";
         var temporaryDirectory = Path.Combine(Path.GetTempPath(), $"Explorer3DPreview.Setup.{Guid.NewGuid():N}");
@@ -291,31 +330,18 @@ internal sealed class InstallerForm : Form
             _closeButton.Enabled = true;
             _installButton.Visible = false;
             AcceptButton = _closeButton;
-            var restartNow = MessageBox.Show(this,
-                "Установка завершена. Отдельный процесс кэша миниатюр был безопасно обновлён — " +
-                "Проводник, рабочий стол и панель задач не закрывались.\n\n" +
-                "Если миниатюры не появились сразу, перезагрузите Windows: при запуске система пересоздаст кэш. " +
-                "Перезагрузить сейчас?",
-                "Перезагрузка при необходимости", MessageBoxButtons.YesNo, MessageBoxIcon.Information,
-                MessageBoxDefaultButton.Button2) == DialogResult.Yes;
-            if (restartNow)
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "shutdown.exe"),
-                    Arguments = "/r /t 0",
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                });
-                Close();
-            }
+            MessageBox.Show(this,
+                "Проводник получил уведомление об обновлении миниатюр. Для некоторых файлов Windows " +
+                "может временно показывать старые изображения из кэша.\n\n" +
+                "Если видны только значки, проверьте настройки миниатюр в параметрах Проводника.",
+                "Установка завершена", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception exception)
         {
             _progress.Visible = false;
             _status.Text = "Установка не выполнена.";
             _status.ForeColor = Color.FromArgb(180, 48, 48);
-            _formats.Enabled = true;
+            EnableSelection(true);
             _installButton.Enabled = true;
             _closeButton.Enabled = true;
             MessageBox.Show(this, exception.GetBaseException().Message, "Ошибка установки",
@@ -323,6 +349,7 @@ internal sealed class InstallerForm : Form
         }
         finally
         {
+            _installing = false;
             try { Directory.Delete(temporaryDirectory, recursive: true); } catch { }
         }
     }

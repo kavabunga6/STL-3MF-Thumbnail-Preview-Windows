@@ -38,8 +38,13 @@ internal static class StreamFormatDetector
 
             var lines = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(line => line.TrimStart()).ToArray();
-            if (lines.Any(line => line.StartsWith("v ", StringComparison.Ordinal)) &&
-                lines.Any(line => line.StartsWith("f ", StringComparison.Ordinal))) return ".obj";
+            // OBJ exporters often put every vertex before the first face.
+            // A large mesh can have megabytes of vertices before the first f.
+            static bool IsRecord(string line, char kind) =>
+                line.Length >= 2 && line[0] == kind && char.IsWhiteSpace(line[1]);
+            var vertices = lines.Count(line => IsRecord(line, 'v'));
+            if (vertices > 0 && (lines.Any(line => IsRecord(line, 'f')) ||
+                (vertices >= 3 && stream.Length > total))) return ".obj";
             if (lines.Any(line => line.StartsWith("G0", StringComparison.OrdinalIgnoreCase) ||
                                   line.StartsWith("G1", StringComparison.OrdinalIgnoreCase) ||
                                   line.StartsWith("M82", StringComparison.OrdinalIgnoreCase))) return ".gcode";

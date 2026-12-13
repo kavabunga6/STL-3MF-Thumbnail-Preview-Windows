@@ -4,3 +4,5 @@ artifacts/
 .vs/
 *.user
 *.suo
+native/target/
+/.codex/

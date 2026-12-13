@@ -1,0 +1,17 @@
+[package]
+name = "preview-tess"
+version = "1.4.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[dependencies]
+# Match the pinned SolidCore tessellator. Only its task scheduler is replaced.
+solidcore = { path = "../../artifacts/rust-preview/solidcraft-src/solidcore/crates/solidcore" }
+cad-geom = { path = "../../artifacts/rust-preview/solidcraft-src/solidcore/crates/cad-geom" }
+cad-mesh = { path = "../../artifacts/rust-preview/solidcraft-src/solidcore/crates/cad-mesh" }
+solidcore-record = { path = "../../artifacts/rust-preview/solidcraft-src/solidcore/crates/solidcore-record" }
+solidcore-convert = { path = "../../artifacts/rust-preview/solidcraft-src/solidcore/crates/solidcore-convert" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+spade = { version = "2.15", default-features = false, features = ["std"] }

@@ -35,18 +35,21 @@ public sealed class MeshThumbnailProvider : IThumbnailProvider, IInitializeWithF
     public int GetThumbnail(uint size, out IntPtr bitmap, out ThumbnailAlphaType alphaType)
     {
         bitmap = IntPtr.Zero;
-        alphaType = ThumbnailAlphaType.Rgb;
+        alphaType = ThumbnailAlphaType.Unknown;
         if (_filePath is null && _stream is null) return NativeMethods.E_FAIL;
 
         try
         {
-            var requestedSize = Math.Clamp((int)size, 32, 1024);
+            using var input = _stream is null ? null : new ComReadStream(_stream);
+            var requestedSize = (int)Math.Clamp(size, 32u, 1024u);
             var mesh = _filePath is not null
                 ? ThumbnailMeshLoader.Read(_filePath)
-                : ThumbnailMeshLoader.Read(new ComReadStream(_stream!));
+                : ThumbnailMeshLoader.Read(input!);
             using var rendered = ThumbnailRenderer.Render(mesh, requestedSize);
             bitmap = rendered.GetHbitmap(Color.White);
-            return bitmap == IntPtr.Zero ? NativeMethods.E_FAIL : NativeMethods.S_OK;
+            if (bitmap == IntPtr.Zero) return NativeMethods.E_FAIL;
+            alphaType = ThumbnailAlphaType.Rgb;
+            return NativeMethods.S_OK;
         }
         catch
         {
@@ -85,18 +88,21 @@ public sealed class EmbeddedThumbnailProvider : IThumbnailProvider, IInitializeW
     public int GetThumbnail(uint size, out IntPtr bitmap, out ThumbnailAlphaType alphaType)
     {
         bitmap = IntPtr.Zero;
-        alphaType = ThumbnailAlphaType.Rgb;
+        alphaType = ThumbnailAlphaType.Unknown;
         if (_filePath is null && _stream is null) return NativeMethods.E_FAIL;
 
         try
         {
+            using var input = _stream is null ? null : new ComReadStream(_stream);
             using var embedded = _filePath is not null
                 ? CompoundPreviewExtractor.TryExtract(_filePath)
-                : CompoundPreviewExtractor.TryExtractRaw(new ComReadStream(_stream!));
+                : CompoundPreviewExtractor.TryExtractRaw(input!);
             if (embedded is null) return NativeMethods.E_FAIL;
-            using var rendered = ThumbnailRenderer.FitImage(embedded, Math.Clamp((int)size, 32, 1024));
+            using var rendered = ThumbnailRenderer.FitImage(embedded, (int)Math.Clamp(size, 32u, 1024u));
             bitmap = rendered.GetHbitmap(Color.White);
-            return bitmap == IntPtr.Zero ? NativeMethods.E_FAIL : NativeMethods.S_OK;
+            if (bitmap == IntPtr.Zero) return NativeMethods.E_FAIL;
+            alphaType = ThumbnailAlphaType.Rgb;
+            return NativeMethods.S_OK;
         }
         catch
         {
