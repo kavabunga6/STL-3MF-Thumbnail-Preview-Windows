@@ -50,6 +50,22 @@ foreach ($plan in $plans) {
     if ($all.Count -ne 41 -or @($all | Where-Object { $_.Path.Contains('\Printer\') }).Count) {
         throw 'A shared ProgID must not steal formats from another handler.'
     }
+    # Generate all catalogue subsets, vary case and registration order.
+    foreach ($mask in 0..7) {
+        $map = @{'.stl'='Cad.Part'; '.obj'='CAD.Part'}
+        if ($mask -band 4) { $map['.other'] = 'cad.part' }
+        $chosen = @($pair | Where-Object { if ($_.Extension -eq '.stl') { $mask -band 1 } else { $mask -band 2 } })
+        foreach ($external in @($false, $true)) {
+            $shared = @{'caD.Part'=$external}
+            $actual = @(Get-ThumbnailBindings $chosen $map $read $shared)
+            $allow = ($mask -eq 3 -and !$external)
+            if ($actual.Count -ne (2 * $chosen.Count + [int]$allow)) { throw "Unexpected ProgID assignment, mask=$mask external=$external" }
+        }
+    }
+    foreach ($globalId in 'Folder','Directory','Drive','AllFilesystemObjects','Unknown','SystemFileAssociations') {
+        $b = @(Get-ThumbnailBindings $pair @{'.stl'=$globalId} $read)
+        if ($b.Count -ne 4) { throw "Global handler installed for $globalId" }
+    }
     $bindings = @(Get-ThumbnailBindings $pair $ids $read)
     if ($bindings.Count -ne 5) { throw 'A safe shared ProgID should have one backup.' }
     $target = $bindings[-1].Path

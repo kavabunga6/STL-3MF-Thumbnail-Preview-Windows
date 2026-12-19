@@ -3,11 +3,13 @@
 
 mod cache;
 mod input;
+mod worker;
 use std::{
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
     ptr,
     sync::{Mutex, MutexGuard, OnceLock},
+    time::{Duration, Instant},
 };
 
 use windows::{
@@ -20,7 +22,7 @@ use windows::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDIBSection, DIB_RGB_COLORS, DeleteObject,
             HBITMAP,
         },
-        System::Com::{IClassFactory, IClassFactory_Impl, IStream, STGM_SHARE_DENY_WRITE},
+        System::Com::{IClassFactory, IClassFactory_Impl, IStream, STGM_SHARE_DENY_NONE},
         UI::Shell::{
             IThumbnailProvider, IThumbnailProvider_Impl,
             PropertiesSystem::{
@@ -34,6 +36,26 @@ use windows::{
 };
 
 const CLSID: GUID = GUID::from_u128(0xa6363cb0_45e3_4e0c_b7e8_35d82d88ac72);
+
+// One budget across short reads, streaming passes, cache contention and CPU work.
+#[derive(Clone, Copy)]
+struct Deadline(Instant);
+impl Deadline {
+    fn new() -> Self {
+        Self(Instant::now() + Duration::from_secs(8))
+    }
+    fn check(self) -> std::result::Result<(), &'static str> {
+        (Instant::now() < self.0)
+            .then_some(())
+            .ok_or("Thumbnail deadline exceeded")
+    }
+    fn millis_left(self) -> u32 {
+        self.0
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+            .min(u32::MAX as u128 - 1) as u32
+    }
+}
 
 struct Lifetime {
     objects: usize,
@@ -182,7 +204,7 @@ impl IInitializeWithFile_Impl for Provider_Impl {
                 return Err(E_POINTER.into());
             }
             // SAFETY: COM supplies a nul-terminated path. Never open for writing or create.
-            unsafe { SHCreateStreamOnFileEx(*path, STGM_SHARE_DENY_WRITE.0, 0, false, None) }
+            unsafe { SHCreateStreamOnFileEx(*path, STGM_SHARE_DENY_NONE.0, 0, false, None) }
         })
     }
 }
@@ -284,6 +306,43 @@ mod tests {
                 assert!(invalid.GetThumbnail(64, &mut bitmap, &mut alpha).is_err());
                 assert!(bitmap.is_invalid());
                 assert_eq!(alpha, WTSAT_UNKNOWN);
+            }
+            // The file path fallback must allow saving, renaming or deleting
+            // the file before the last COM reference goes away.
+            {
+                use std::fs::{File, OpenOptions};
+                use std::os::windows::ffi::OsStrExt;
+                let path = std::env::temp_dir().join(format!(
+                    "stl-sharing-{}-{}.stl",
+                    std::process::id(),
+                    cfg!(feature = "reference")
+                ));
+                let mut temp = File::create_new(&path).unwrap();
+                std::io::Write::write_all(&mut temp, STL).unwrap();
+                drop(temp);
+                struct Cleanup(std::path::PathBuf);
+                impl Drop for Cleanup {
+                    fn drop(&mut self) {
+                        let _ = std::fs::remove_file(&self.0);
+                    }
+                }
+                let _cleanup = Cleanup(path.clone());
+                let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+                for mode in [0, STGM_SHARE_DENY_NONE.0] {
+                    let handler: IThumbnailProvider = factory.CreateInstance(None)?;
+                    handler
+                        .cast::<IInitializeWithFile>()?
+                        .Initialize(PCWSTR(wide.as_ptr()), mode)?;
+                    drop(OpenOptions::new().write(true).open(&path).unwrap());
+                    handler.GetThumbnail(64, &mut bitmap, &mut alpha)?;
+                    assert!(DeleteObject(bitmap.into()).as_bool());
+                    drop(OpenOptions::new().write(true).open(&path).unwrap());
+                    let moved = path.with_extension("renamed.stl");
+                    assert!(!moved.exists());
+                    std::fs::rename(&path, &moved).unwrap();
+                    let _renamed = Cleanup(moved.clone());
+                    std::fs::rename(&moved, &path).unwrap();
+                }
             }
             drop(factory);
             assert_eq!(DllCanUnloadNow(), S_FALSE);

@@ -26,6 +26,7 @@ Assert-PackageDirectory $output
 foreach ($file in $packageFiles) {
     $source = switch ($file) {
         'Explorer3DPreview.Native.dll'  { Join-Path $native 'explorer_stl.dll' }
+        'Explorer3DPreview.Worker.exe'  { Join-Path $native $file }
         'Explorer3DPreview.NOTICES.txt' { Join-Path $native $file }
         'Explorer3DPreview.ico'         { Join-Path $root "assets\$file" }
         default                         { Join-Path $buildOutput $file }

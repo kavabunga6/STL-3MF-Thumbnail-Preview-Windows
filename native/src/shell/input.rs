@@ -1,7 +1,10 @@
 //! Short IStream reads and binary records are independent boundaries.
 //! Keep large STL, G-code and slicer thumbnails streaming even on a cache hit.
 mod archive;
-use super::cache::{self, Key, Pixels};
+use super::{
+    Deadline,
+    cache::{self, Key, Pixels},
+};
 #[cfg(not(feature = "reference"))]
 use crate::raster::large;
 use crate::{Document, Face, Format, Preview, gcode, stl};
@@ -50,12 +53,21 @@ impl Body {
     }
 }
 
-fn read_stream(stream: &IStream, pass: Pass) -> Result<Input> {
+fn read_stream(stream: &IStream, pass: Pass, deadline: Deadline) -> Result<Input> {
+    // An apartment-owned stream must stay on the calling thread. Stop at
+    // every COM boundary, including the final short read and retry passes.
+    let check = || {
+        deadline
+            .check()
+            .map_err(|_| windows::core::Error::from(E_FAIL))
+    };
+    check()?;
     let mut stat = STATSTG::default();
     // SAFETY: STATFLAG_NONAME requests no allocation. Verify the rewind.
     unsafe {
         let mut actual = u64::MAX;
         stream.Stat(&mut stat, STATFLAG_NONAME)?;
+        check()?;
         stream.Seek(0, STREAM_SEEK_SET, Some(&mut actual))?;
         if actual != 0 {
             return Err(E_FAIL.into());
@@ -65,6 +77,7 @@ fn read_stream(stream: &IStream, pass: Pass) -> Result<Input> {
         stat.cbSize,
         pass,
         |block| {
+            check()?;
             let mut count = 0;
             // SAFETY: block is writable, no larger than BLOCK, and fits a u32.
             unsafe {
@@ -76,15 +89,18 @@ fn read_stream(stream: &IStream, pass: Pass) -> Result<Input> {
                     )
                     .ok()?;
             }
+            check()?;
             Ok(count as usize)
         },
         |offset| {
+            check()?;
             let mut actual = u64::MAX;
             // SAFETY: absolute positions are within the bounded input. All
             // access to the IStream stays on the calling COM apartment.
             unsafe {
                 stream.Seek(offset as i64, STREAM_SEEK_SET, Some(&mut actual))?;
             }
+            check()?;
             if actual != offset as u64 {
                 return Err(E_FAIL.into());
             }
@@ -96,17 +112,32 @@ fn read_stream(stream: &IStream, pass: Pass) -> Result<Input> {
 pub(super) fn thumbnail(stream: &IStream, size: usize) -> Result<Pixels> {
     // When the leading block of a binary STL matches, hash the rest without
     // building a mesh. A different tail or an eviction triggers a fresh read.
-    thumbnail_with(size, |pass| read_stream(stream, pass))
+    let deadline = Deadline::new();
+    thumbnail_with(size, deadline, |pass| read_stream(stream, pass, deadline))
 }
 
-fn thumbnail_with(size: usize, mut fetch: impl FnMut(Pass) -> Result<Input>) -> Result<Pixels> {
+fn thumbnail_with(
+    size: usize,
+    deadline: Deadline,
+    mut fetch: impl FnMut(Pass) -> Result<Input>,
+) -> Result<Pixels> {
     for pass in [Pass::Probe(size), Pass::Decode] {
+        deadline.check().map_err(|_| E_FAIL)?;
         let input = fetch(pass)?;
+        deadline.check().map_err(|_| E_FAIL)?;
+        if let Body::Document(bytes) = &input.body {
+            let format = Format::detect(bytes, bytes.len());
+            if format == Format::Step || bytes.len() >= 8 * 1024 * 1024 {
+                return cache::isolated(input.key, size, bytes, deadline)
+                    .map_err(|_| E_FAIL.into());
+            }
+        }
         #[cfg(not(feature = "reference"))]
         if let Body::Bounds(bounds) = input.body {
             // Do not hold a cache lock across the second IStream pass.
             let painter = bounds.start(size).map_err(|_| E_FAIL)?;
             let image = fetch(Pass::Paint(Box::new(painter)))?;
+            deadline.check().map_err(|_| E_FAIL)?;
             if image.key != input.key {
                 return Err(E_FAIL.into());
             }
@@ -116,7 +147,7 @@ fn thumbnail_with(size: usize, mut fetch: impl FnMut(Pass) -> Result<Input>) -> 
             return Ok(cache::save_frame(image.key, size, bytes));
         }
         if let Some(frame) =
-            cache::render(input.key, size, || input.body.decode()).map_err(|_| E_FAIL)?
+            cache::render(input.key, size, deadline, || input.body.decode()).map_err(|_| E_FAIL)?
         {
             return Ok(frame);
         }
@@ -473,7 +504,7 @@ mod tests {
         record[24..28].copy_from_slice(&1f32.to_le_bytes());
         record[40..44].copy_from_slice(&1f32.to_le_bytes());
         let mut reads = 0;
-        let result = thumbnail_with(64, |pass| {
+        let result = thumbnail_with(64, Deadline::new(), |pass| {
             reads += 1;
             let body = if let Pass::Paint(mut painter) = pass {
                 painter.extend(&record).unwrap();
@@ -587,6 +618,15 @@ mod tests {
         for data in [obj.as_slice(), ply.as_slice(), step.as_slice()] {
             assert_eq!(streamed(data, data.len(), 3).unwrap(), expected);
             assert!(streamed(data, data.len() + 1, 3).is_err());
+        }
+    }
+
+    #[test]
+    fn expired_request_performs_no_io() {
+        let expired = Deadline(std::time::Instant::now());
+        for size in [32, 64, 256, 512, 1024] {
+            let result = thumbnail_with(size, expired, |_| panic!("read after deadline"));
+            assert!(result.is_err());
         }
     }
 

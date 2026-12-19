@@ -35,17 +35,21 @@ if ($setupSource -match '(?is)GetProcessesByName\s*\(\s*"explorer"\s*\).*?(?:Kil
 
 & (Join-Path $PSScriptRoot 'build.ps1') -Configuration $Configuration -Offline:$Offline
 
-# Only the installer copy is compressed. The installed COM server loads directly.
-$compressed = Join-Path $root 'artifacts\rust-preview\Explorer3DPreview.Native.dll.br'
-$inputPath = Join-Path $package 'Explorer3DPreview.Native.dll'
-$source = [IO.File]::OpenRead($inputPath)
-try {
-    $destination = [IO.File]::Create($compressed)
+# Compress both native files only in the installer. Compare each extracted
+# file with the exact input below before accepting the published EXE.
+$compressedBytes = 0
+foreach ($binary in 'Explorer3DPreview.Native.dll','Explorer3DPreview.Worker.exe') {
+    $compressed = Join-Path $root "artifacts\rust-preview\$binary.br"
+    $source = [IO.File]::OpenRead((Join-Path $package $binary))
     try {
-        $encoder = [IO.Compression.BrotliStream]::new($destination, [IO.Compression.CompressionLevel]::Optimal)
-        try { $source.CopyTo($encoder) } finally { $encoder.Dispose() }
-    } finally { $destination.Dispose() }
-} finally { $source.Dispose() }
+        $destination = [IO.File]::Create($compressed)
+        try {
+            $encoder = [IO.Compression.BrotliStream]::new($destination, [IO.Compression.CompressionLevel]::Optimal)
+            try { $source.CopyTo($encoder) } finally { $encoder.Dispose() }
+        } finally { $destination.Dispose() }
+    } finally { $source.Dispose() }
+    $compressedBytes += (Get-Item -LiteralPath $compressed).Length
+}
 
 Assert-PackageDirectory $publishDirectory
 Assert-PackageDirectory $verifyDirectory
@@ -80,8 +84,8 @@ $runner = Join-Path $root "native/compare/bin/x64/$Configuration/net6.0-windows/
 if ($LASTEXITCODE -ne 0) { throw 'Staged COM activation failed.' }
 
 $publishedExe = Join-Path $publishDirectory 'Explorer3DPreview-Setup.exe'
-if ((Get-Item -LiteralPath $publishedExe).Length -lt (Get-Item -LiteralPath $compressed).Length) {
-    throw 'Installer is smaller than its embedded native DLL.'
+if ((Get-Item -LiteralPath $publishedExe).Length -lt $compressedBytes) {
+    throw 'Installer is smaller than its embedded native files.'
 }
 Copy-Item -LiteralPath $publishedExe -Destination $installerPath -Force
 $installer = Get-Item -LiteralPath $installerPath

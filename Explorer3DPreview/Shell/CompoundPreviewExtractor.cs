@@ -5,6 +5,9 @@ namespace Explorer3DPreview.Shell;
 
 internal static class CompoundPreviewExtractor
 {
+    // STGM_DIRECT_SWMR | STGM_READ | STGM_SHARE_DENY_NONE for the file.
+    // Nested streams still require exclusive mode within this storage.
+    private const int SharedReader = 0x00400040;
     private const int StgmReadShareExclusive = 0x10;
     private const int StorageType = 1;
     private const int StreamType = 2;
@@ -19,7 +22,7 @@ internal static class CompoundPreviewExtractor
         var scan = new Scan();
         try
         {
-            if (StgOpenStorage(path, null, StgmReadShareExclusive, IntPtr.Zero, 0, out storage) != 0 || storage is null)
+            if (StgOpenStorage(path, null, SharedReader, IntPtr.Zero, 0, out storage) != 0 || storage is null)
                 return null;
             scan.Visit(storage, 0);
             var result = scan.Best;

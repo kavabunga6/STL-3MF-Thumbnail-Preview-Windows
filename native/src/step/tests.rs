@@ -255,3 +255,18 @@ fn legacy_step_labels_do_not_prevent_thumbnails() {
     legacy[offset + 1] = 0xea;
     assert!(read(&legacy).is_err());
 }
+
+#[test]
+fn stop_large_exchanges_before_reading_the_tail() {
+    // Invalid trailing input is never reached. Duplicates exercise the same
+    // accounting without allocating hundreds of thousands of distinct bodies.
+    let mut text = String::from("ISO-10303-21; HEADER; ENDSEC; DATA;");
+    // Use real record density. Seven-byte synthetic records hit
+    // SolidCore's separate 16-bytes-per-record limit before cancellation.
+    text.push_str(&"#1=DIRECTION('',(1.,0.,0.));\n".repeat(MAX_ENTITIES + 4097));
+    text.push_str("INVALID");
+    assert!(matches!(
+        p21::parse_with_budget(&text, Some(&EntityLimit::default()), MAX_BYTES, 1 << 30),
+        Err(p21::Error::Cancelled)
+    ));
+}

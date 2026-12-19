@@ -4,9 +4,9 @@ Local 3D thumbnails in Windows 10 and 11 File Explorer. The x64 Shell handlers
 return static bitmaps to Explorer's thumbnail cache. They do not launch a CAD
 application, open a viewer, contact a server or change the program that opens a file.
 
-[Download 1.5.1 for Windows x64](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/download/v1.5.1/STL-3MF-Thumbnail-Preview-Windows-1.5.1.exe) ·
-[SHA-256](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/download/v1.5.1/SHA256SUMS.txt) ·
-[Release notes](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/tag/v1.5.1) ·
+[Download 1.5.2 for Windows x64](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/download/v1.5.2/STL-3MF-Thumbnail-Preview-Windows-1.5.2.exe) ·
+[SHA-256](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/download/v1.5.2/SHA256SUMS.txt) ·
+[Release notes](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/tag/v1.5.2) ·
 [Build from source](#build-from-source) · [Русский](#русский)
 
 | G-code toolpaths | 3MF slicer image | STEP assembly | STL, 750k faces |
@@ -18,7 +18,7 @@ Actual 256 × 256 thumbnails returned by the 1.5.0 Windows Shell provider.
 
 ## Supported formats
 
-| Files | Handler in 1.5.0 |
+| Files | Handler in 1.5.2 |
 | --- | --- |
 | STL (binary and ASCII), OBJ, PLY (ASCII and both binary byte orders) | Rust mesh readers, SolidCraft camera and lighting, CPU depth buffer |
 | STEP / STP | Rust and SolidCore for trimmed surfaces and assembly placements, indexed AP242 meshes and edge drawings |
@@ -42,8 +42,8 @@ not load external textures. See the [native reader limits and architecture](nati
 The installer requires Windows 10 or 11 x64, the [.NET 6 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/6.0)
 and administrator permission. The installer is unsigned. Windows may show an
 unknown publisher warning. You can compare the output of
-`Get-FileHash .\STL-3MF-Thumbnail-Preview-Windows-1.5.1.exe -Algorithm SHA256`
-with the [published checksum](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/download/v1.5.1/SHA256SUMS.txt).
+`Get-FileHash .\STL-3MF-Thumbnail-Preview-Windows-1.5.2.exe -Algorithm SHA256`
+with the [published checksum](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/download/v1.5.2/SHA256SUMS.txt).
 
 1. Run the installer, accept the UAC prompt and choose the file extensions.
    The current installer interface is in Russian. **Рекомендуемые** selects
@@ -60,6 +60,16 @@ with the [published checksum](https://github.com/kavabunga6/STL-3MF-Thumbnail-Pr
 ![Version 1.5.0 setup with 3MF, G-code and STEP options](docs/images/installer.png)
 
 </details>
+
+## Explorer reliability in 1.5.2
+
+The file-based Rust handler allows other applications to save the model while
+a thumbnail is open. STEP and large buffered models render in a short-lived
+local process limited to 512 MiB. An eight-second request budget covers
+stream checks, cache waits and worker execution. A timed-out worker returns
+no image. An external stream call already in progress must return before
+the handler can check the clock. Setup skips shared file classes that also
+serve unrelated formats.
 
 ## Performance and resource use
 
@@ -94,7 +104,7 @@ dependencies. A prepared tree can use `-Offline`.
 ./scripts/test-native.ps1 -Renders 1000
 ```
 
-The installer is written to `artifacts/STL-3MF-Thumbnail-Preview-Windows-1.5.1.exe`
+The installer is written to `artifacts/STL-3MF-Thumbnail-Preview-Windows-1.5.2.exe`
 with a sibling SHA-256 file. Verification activates the staged DLLs using a
 thread-local manifest. It requires no installation or registry writes.
 `./scripts/build.ps1` builds the unpacked package only.
@@ -120,13 +130,19 @@ JPEG. Если её нет или она повреждена, движок по
 поверхности и расположение деталей сборки. Для SOLIDWORKS и eDrawings
 сохраняется установленный обработчик. Если его нет, используется миниатюра из файла.
 
-[Скачать 1.5.1 для Windows x64](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/download/v1.5.1/STL-3MF-Thumbnail-Preview-Windows-1.5.1.exe) · [Скриншот установщика](docs/images/installer.png)
+[Скачать 1.5.2 для Windows x64](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/download/v1.5.2/STL-3MF-Thumbnail-Preview-Windows-1.5.2.exe) · [Скриншот установщика](docs/images/installer.png)
 
 Для установки нужны Windows 10 или 11 x64 и .NET 6 Desktop Runtime x64. Установщик
 без цифровой подписи. Запустите EXE, подтвердите запрос Windows, отметьте форматы и нажмите **Установить**.
 Выберите крупные значки в Проводнике. Старые миниатюры могут оставаться в
 системном кэше до его обновления. Установщик не завершает процессы Проводника
 и не меняет приложения для открытия файлов. Удаление доступно через параметры Windows.
+
+В версии 1.5.2 обработчик Rust разрешает запись в файл во время просмотра.
+Для STEP и крупных моделей в памяти используется отдельный процесс с лимитом
+512 МиБ. На запрос отводится 8 секунд. Если расчёт не успел завершиться,
+Проводник может показать значок файла. Внешний вызов чтения, который уже
+начался, проверяется по времени после возврата управления.
 
 [Замеры 3MF и G-code](docs/slicer-benchmarks.md) · [STL, OBJ, PLY и STEP](docs/native-benchmarks.md)
 

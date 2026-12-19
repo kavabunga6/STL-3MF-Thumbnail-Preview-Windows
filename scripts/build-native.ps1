@@ -94,6 +94,16 @@ if ($LASTEXITCODE -ne 0) { throw 'Native build failed.' }
 $filename = if ($Reference) { 'explorer_stl_reference.dll' } else { 'explorer_stl.dll' }
 $destination = Join-Path $output $filename
 Copy-Item -LiteralPath (Join-Path $target 'release/explorer_stl.dll') -Destination $destination -Force
+# Use the same pinned dependencies and rendering feature for the isolated process.
+$worker = @('rustc', '--manifest-path', (Join-Path $root 'native/Cargo.toml'),
+    '--release', '--bin', 'preview-worker', '--locked', '--target-dir', $target)
+if ($Offline) { $worker += '--offline' }
+if ($Reference) { $worker += @('--features', 'reference') }
+$worker += @('--', '-C', 'target-feature=+crt-static')
+& cargo @worker
+if ($LASTEXITCODE -ne 0) { throw 'Worker build failed.' }
+$workerName = if ($Reference) { 'Explorer3DPreview.ReferenceWorker.exe' } else { 'Explorer3DPreview.Worker.exe' }
+Copy-Item -LiteralPath (Join-Path $target 'release/preview-worker.exe') -Destination (Join-Path $output $workerName) -Force
 foreach ($name in 'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE', 'solidcore/LICENSE', 'solidcore/NOTICE') {
     $notice = Join-Path $output "licenses/solidcraft/$name"
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($notice))

@@ -1,6 +1,6 @@
 # Native 3D thumbnails
 
-The Windows x64 COM provider in 1.5.0 handles STL, 3MF, OBJ, PLY,
+The Windows x64 COM provider in 1.5.2 handles STL, 3MF, OBJ, PLY,
 STEP/STP and G-code (.gcode, .gco).
 The installer uses `Explorer3DPreview.Native.dll` with CLSID
 `{A6363CB0-45E3-4E0C-B7E8-35D82D88AC72}`. The development binaries keep
@@ -66,6 +66,21 @@ clamped to 32–1024 pixels. The caller must delete each handle with `DeleteObje
 
 ## Rendering and lifetime
 
+- The Shell keeps its normal process isolation. Requests share an eight-second
+  budget across all passes. Read, seek and stat checks are cooperative. An
+  underlying IStream call can exceed the budget until it returns.
+- STEP and contiguous document buffers of 8 MiB or more use a sibling
+  Explorer3DPreview.Worker.exe. The parent assigns the child to a Windows job
+  with a 512 MiB commit limit before writing input. It sends dimensions, a
+  length and bytes over a pipe, and accepts a complete BGRA frame only on
+  successful exit. The job terminates on timeout or host exit. A blocked or
+  missing worker returns no thumbnail. Streaming paths stay in the provider.
+- Up to two isolated jobs run at once per host. Cache misses for identical
+  documents share work. Different keys never share a render lock. Worker
+  results are cached as pixels only. New sizes require another render.
+- STEP parsing checks the normalized input against SolidCore's memory estimate
+  before allocation and polls cancellation every 4096 instances. The final
+  300,000 entity check also covers the last partial batch.
 - The Shell apartment reads the IStream. Binary STL uses aligned blocks of
   at most 128 KiB and a bounded three-buffer pipeline for large inputs.
   Short reads, seeks and malformed or truncated data are checked.
@@ -126,8 +141,8 @@ Build Tools, a Windows SDK and .NET 6 SDK including the Desktop runtime.
 The first build obtains [SolidCraft and SolidCore](https://github.com/tangency-labs/solidcraft/tree/f83b464701fdcd496b37fd740320d0d22e3e97fa)
 and Cargo dependencies. The [source lock](../scripts/solidcraft.lock.json)
 records the revision, SHA-256 digests and extracted paths. Run the build
-script before invoking Cargo on a new checkout. The installer uses a
-DLL-only optimized link and a statically linked MSVC runtime. The first
+script before invoking Cargo on a new checkout. The installer includes an optimized DLL and the matching worker executable.
+Both use a statically linked MSVC runtime. The first
 kernel build can take several minutes.
 
 For edits to the Rust code, the short local test path after preparing the cache is

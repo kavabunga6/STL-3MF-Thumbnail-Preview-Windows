@@ -8,11 +8,12 @@ namespace Explorer3DPreview.Setup;
 internal static class Program
 {
     private const string NativeLibrary = "Explorer3DPreview.Native.dll";
+    private const string Worker = "Explorer3DPreview.Worker.exe";
     private static readonly string[] PayloadFiles =
     {
         "Explorer3DPreview.comhost.dll", "Explorer3DPreview.deps.json",
         "Explorer3DPreview.dll", "Explorer3DPreview.runtimeconfig.json",
-        NativeLibrary, "Explorer3DPreview.NOTICES.txt", "Explorer3DPreview.ico",
+        NativeLibrary, Worker, "Explorer3DPreview.NOTICES.txt", "Explorer3DPreview.ico",
         "install.ps1", "uninstall.ps1", "thumbnail-package.ps1"
     };
 
@@ -43,7 +44,7 @@ internal static class Program
     }
 
     private static string Resource(string name) =>
-        name == NativeLibrary ? $"Payload.{name}.br" : $"Payload.{name}";
+        name is NativeLibrary or Worker ? $"Payload.{name}.br" : $"Payload.{name}";
 
     internal static void ExtractPayload(string directory)
     {
@@ -54,7 +55,7 @@ internal static class Program
             using var source = assembly.GetManifestResourceStream(Resource(file))
                 ?? throw new InvalidDataException($"В установщике отсутствует файл {file}.");
             using var destination = File.Create(Path.Combine(directory, file));
-            if (file == NativeLibrary)
+            if (file is NativeLibrary or Worker)
             {
                 using var decompressed = new BrotliStream(source, CompressionMode.Decompress);
                 decompressed.CopyTo(destination);

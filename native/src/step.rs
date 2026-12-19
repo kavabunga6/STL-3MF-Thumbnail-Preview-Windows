@@ -23,6 +23,17 @@ const IDENTITY: Matrix = [
 ];
 type Result<T> = std::result::Result<T, &'static str>;
 
+// The pinned parser polls cancellation at instance 0 and every 4096
+// records, including duplicates. Keep the exact postcondition below too.
+#[derive(Default)]
+struct EntityLimit(std::sync::atomic::AtomicUsize);
+impl p21::Progress for EntityLimit {
+    fn cancelled(&self) -> bool {
+        self.0.fetch_add(4096, std::sync::atomic::Ordering::Relaxed) >= MAX_ENTITIES
+    }
+    fn progress(&self, _: &'static str, _: usize, _: usize) {}
+}
+
 pub(super) fn read(data: &[u8]) -> Result<Vec<Face>> {
     if data.len() > MAX_BYTES {
         return Err("STEP exceeds 32 MiB");
@@ -31,7 +42,11 @@ pub(super) fn read(data: &[u8]) -> Result<Vec<Face>> {
     // as raw bytes. Only those invalid UTF-8 bytes are replaced; the Part 21
     // parser still validates ASCII geometry tokens, references, and numbers.
     let text = String::from_utf8_lossy(data);
-    let ex = p21::parse(&text).map_err(|_| "Invalid STEP Part 21 document")?;
+    // Check the normalized text before the parser allocates its entity map.
+    // The parser's conservative cost is 32 bytes per input byte. The Shell
+    // worker has a separate limit on actual committed process memory.
+    let ex = p21::parse_with_budget(&text, Some(&EntityLimit::default()), MAX_BYTES, 1 << 30)
+        .map_err(|_| "Invalid STEP Part 21 document")?;
     if ex.entities.len() > MAX_ENTITIES || !ex.duplicates.is_empty() {
         return Err("Duplicate or too many STEP entities");
     }

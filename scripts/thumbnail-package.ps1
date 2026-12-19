@@ -1,5 +1,5 @@
 # Windows PowerShell 5.1 and PowerShell 7. Pure definitions, also used by -Plan.
-$packageVersion = '1.5.1'
+$packageVersion = '1.5.2'
 $nativeClassId = '{A6363CB0-45E3-4E0C-B7E8-35D82D88AC72}'
 $meshClassId = '{16EAEC3D-A095-4F3D-9D29-FEAC9D26520D}'
 $embeddedClassId = '{961034D4-4D2D-4AD2-AE59-0672E6A3AF99}'
@@ -29,7 +29,7 @@ $handlers = @(
 $ourClassIds = @($handlers.Id) + $oldThumbnailClassIds
 $allExtensions = @($nativeExtensions + $meshExtensions + $embeddedExtensions)
 $packageFiles = @(
-    'Explorer3DPreview.Native.dll', 'Explorer3DPreview.NOTICES.txt', 'Explorer3DPreview.dll',
+    'Explorer3DPreview.Native.dll', 'Explorer3DPreview.Worker.exe', 'Explorer3DPreview.NOTICES.txt', 'Explorer3DPreview.dll',
     'Explorer3DPreview.comhost.dll', 'Explorer3DPreview.deps.json', 'Explorer3DPreview.runtimeconfig.json',
     'Explorer3DPreview.ico'
 )
@@ -45,10 +45,55 @@ function Get-ThumbnailPlan([string[]]$Extensions) {
     }
 }
 
+# A machine-wide ProgID can also be the default for an extension outside
+# our catalogue. Read defaults and OpenWithProgids only during setup. If we
+# cannot inspect the associations, use extension-specific bindings alone.
+function Get-SharedThumbnailProgIds([hashtable]$ProgIds) {
+    $known = @{}
+    foreach ($id in $ProgIds.Values) { $known[$id] = $true }
+    $shared = @{}
+    $machine = $choices = $null
+    try {
+        $machine = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Classes')
+        $choices = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts')
+        foreach ($root in @($machine, [Microsoft.Win32.Registry]::ClassesRoot, $choices)) {
+            if (!$root) { continue }
+            foreach ($extension in $root.GetSubKeyNames()) {
+                if (!$extension.StartsWith('.')) { continue }
+                $isChoice = $root -eq $choices
+                $sub = if ($isChoice) { "$extension\UserChoice" } else { $extension }
+                $name = if ($isChoice) { 'ProgId' } else { '' }
+                $key = $root.OpenSubKey($sub)
+                try {
+                    if ($key) {
+                        $id = [string]$key.GetValue($name)
+                        if ($known[$id] -and $ProgIds[$extension] -ne $id) { $shared[$id] = $true }
+                    }
+                } finally { if ($key) { $key.Dispose() } }
+                $openWith = $root.OpenSubKey("$extension\OpenWithProgids")
+                try {
+                    if ($openWith) {
+                        foreach ($id in $openWith.GetValueNames()) {
+                            if ($known[$id] -and $ProgIds[$extension] -ne $id) { $shared[$id] = $true }
+                        }
+                    }
+                } finally { if ($openWith) { $openWith.Dispose() } }
+            }
+        }
+        return $shared
+    } catch {
+        Write-Warning 'Cannot verify shared ProgIDs. Using extension-specific thumbnail handlers only.'
+        return $known
+    } finally {
+        if ($machine) { $machine.Dispose() }
+        if ($choices) { $choices.Dispose() }
+    }
+}
+
 # Decide which association paths may be changed before touching their values.
 # A ProgID shared by different CAD formats cannot safely select one provider
 # unless all its known extensions use it. Always keep extension-specific keys.
-function Get-ThumbnailBindings([object[]]$Routes, [hashtable]$ProgIds, [scriptblock]$ReadDefault) {
+function Get-ThumbnailBindings([object[]]$Routes, [hashtable]$ProgIds, [scriptblock]$ReadDefault, [hashtable]$Shared = @{}) {
     $classesRoot = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes'
     $planned = @{}
     foreach ($route in $Routes) {
@@ -75,6 +120,7 @@ function Get-ThumbnailBindings([object[]]$Routes, [hashtable]$ProgIds, [scriptbl
     # of the user's checklist cannot lose the previous provider on an upgrade.
     foreach ($group in @($ProgIds.Keys | Group-Object { $ProgIds[$_] })) {
         if ($group.Name -notmatch '^[a-z0-9][a-z0-9._+ -]*$') { continue }
+        if ($Shared[$group.Name] -or $group.Name -in @('Folder','Directory','Drive','AllFilesystemObjects','Unknown','SystemFileAssociations')) { continue }
         $owner = @($group.Group | Sort-Object)[0]
         if (!$planned[$owner]) { continue }
         $conflicts = @($group.Group | Where-Object { $planned[$_] -ne $planned[$owner] })
@@ -147,6 +193,9 @@ function Remove-OldThumbnailPackages([string]$Keep) {
                 $folder.FullName -eq $Keep -or $folder.Parent.FullName -ne $parent -or
                 ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
             foreach ($name in ($packageFiles + 'Explorer3DPreview.pdb')) {
+                # A loaded DLL must keep its matching helper through upgrades.
+                if ($name -eq 'Explorer3DPreview.Worker.exe' -and
+                    (Test-Path -LiteralPath (Join-Path $folder.FullName 'Explorer3DPreview.Native.dll'))) { continue }
                 $file = Join-Path $folder.FullName $name
                 if (Test-Path -LiteralPath $file -PathType Leaf) {
                     Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue

@@ -1,11 +1,13 @@
 //! Process-local LRU shared by live COM factories and providers. No paths,
 //! file handles, source bytes or GDI objects are retained. The final COM
 //! release drops the entries, even if the host never asks DllCanUnloadNow.
+use super::Deadline;
 use crate::{Preview, mesh::MAX_MODEL_BYTES};
 use blake3::Hash;
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Condvar, Mutex, MutexGuard},
+    time::Instant,
 };
 
 const MAX_BYTES: usize = 32 * 1024 * 1024;
@@ -66,8 +68,38 @@ impl Store {
 }
 
 static CACHE: Mutex<Store> = Mutex::new(Store(VecDeque::new()));
-// Only serialize decoding of colliding requests, never calls into Shell IStream.
-static WORK: [Mutex<()>; 16] = [const { Mutex::new(()) }; 16];
+// Only identical documents share a flight. No mutex is held while
+// reading, decoding, rendering, waiting on a process or calling COM.
+static ACTIVE: Mutex<Vec<(Key, bool)>> = Mutex::new(Vec::new());
+static FINISHED: Condvar = Condvar::new();
+struct Flight(Key);
+impl Flight {
+    fn enter(key: Key, isolated: bool, deadline: Deadline) -> Result<Self, &'static str> {
+        let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        while active.iter().any(|entry| entry.0 == key)
+            || (isolated && active.iter().filter(|entry| entry.1).count() >= 2)
+        {
+            deadline.check()?;
+            let left = deadline.0.saturating_duration_since(Instant::now());
+            active = FINISHED
+                .wait_timeout(active, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        deadline.check()?;
+        active.push((key, isolated));
+        Ok(Self(key))
+    }
+}
+impl Drop for Flight {
+    fn drop(&mut self) {
+        ACTIVE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|entry| entry.0 != self.0);
+        FINISHED.notify_all();
+    }
+}
 
 fn store() -> MutexGuard<'static, Store> {
     CACHE.lock().unwrap_or_else(|e| e.into_inner())
@@ -75,6 +107,8 @@ fn store() -> MutexGuard<'static, Store> {
 
 pub(super) fn clear() {
     *store() = Store(VecDeque::new());
+    // Rust statics have no destructor at DLL unload.
+    *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = Vec::new();
 }
 
 #[cfg(test)]
@@ -89,11 +123,28 @@ pub(super) fn has_prefix(prefix: Hash, size: usize) -> bool {
         .any(|e| e.key.prefix == Some(prefix) && (e.size == 0 || e.size == size))
 }
 
-#[cfg(not(feature = "reference"))]
 pub(super) fn save_frame(key: Key, size: usize, bytes: Vec<u8>) -> Pixels {
     let frame = Arc::new(bytes);
     store().insert(key, size, Data::Pixels(frame.clone()));
     frame
+}
+
+pub(super) fn isolated(
+    key: Key,
+    size: usize,
+    data: &[u8],
+    deadline: Deadline,
+) -> Result<Pixels, &'static str> {
+    deadline.check()?;
+    if let Some(Data::Pixels(frame)) = store().get(key, size) {
+        return Ok(frame);
+    }
+    let _flight = Flight::enter(key, true, deadline)?;
+    if let Some(Data::Pixels(frame)) = store().get(key, size) {
+        return Ok(frame);
+    }
+    let bytes = super::worker::render(data, size, deadline)?;
+    Ok(save_frame(key, size, bytes))
 }
 
 // Size zero denotes the prepared scene. None is a streaming probe miss:
@@ -101,10 +152,10 @@ pub(super) fn save_frame(key: Key, size: usize, bytes: Vec<u8>) -> Pixels {
 pub(super) fn render(
     key: Key,
     size: usize,
+    deadline: Deadline,
     decode: impl FnOnce() -> Result<Option<Preview>, &'static str>,
 ) -> Result<Option<Pixels>, &'static str> {
-    let stripe = usize::from(key.digest.as_bytes()[0]) % WORK.len();
-    let _guard = WORK[stripe].lock().unwrap_or_else(|e| e.into_inner());
+    let _flight = Flight::enter(key, false, deadline)?;
     let existing = {
         let mut cache = store();
         if let Some(Data::Pixels(frame)) = cache.get(key, size) {
@@ -120,7 +171,9 @@ pub(super) fn render(
         };
         Arc::new(model)
     };
+    deadline.check()?;
     let frame = Arc::new(model.render(size)?);
+    deadline.check()?;
     let mut cache = store();
     cache.insert(key, 0, Data::Model(model));
     cache.insert(key, size, Data::Pixels(frame.clone()));
@@ -145,7 +198,7 @@ pub(super) fn check_parallel_misses() {
             .map(|_| {
                 scope.spawn(|| {
                     start.wait();
-                    render(key, 128, || {
+                    render(key, 128, Deadline::new(), || {
                         calls.fetch_add(1, Ordering::Relaxed);
                         crate::document(data)?.prepare().map(Some)
                     })
@@ -158,6 +211,7 @@ pub(super) fn check_parallel_misses() {
         assert!(frames.iter().all(|p| Arc::ptr_eq(p, &frames[0])));
     });
     assert_eq!(calls.load(Ordering::Relaxed), 1);
+    tests::unrelated_keys_and_timeout_recovery();
 }
 
 #[cfg(test)]
@@ -167,6 +221,49 @@ mod tests {
         Key {
             digest: blake3::hash(&[i]),
             prefix: None,
+        }
+    }
+
+    pub(super) fn unrelated_keys_and_timeout_recovery() {
+        use std::time::Duration;
+        // Hold one former stripe and generate distinct keys in the same stripe.
+        let first = key(0);
+        let gate = Flight::enter(first, true, Deadline::new()).unwrap();
+        let short = || Deadline(Instant::now() + Duration::from_millis(100));
+        for n in 1..=255 {
+            let other = key(n);
+            if first.digest.as_bytes()[0] % 16 == other.digest.as_bytes()[0] % 16 {
+                let _guard = Flight::enter(other, false, short()).unwrap();
+            }
+        }
+        let second = Flight::enter(key(1), true, short()).unwrap();
+        let pixels = save_frame(key(2), 32, vec![42; 32 * 32 * 4]);
+        assert!(Arc::ptr_eq(
+            &pixels,
+            &isolated(key(2), 32, &[], short()).unwrap()
+        ));
+        assert!(
+            Flight::enter(
+                first,
+                false,
+                Deadline(Instant::now() + Duration::from_millis(5))
+            )
+            .is_err()
+        );
+        assert!(
+            Flight::enter(
+                key(2),
+                true,
+                Deadline(Instant::now() + Duration::from_millis(5))
+            )
+            .is_err()
+        );
+        drop(second);
+        drop(gate);
+        for n in 0..=255 {
+            let k = key(n);
+            assert!(Flight::enter(k, false, Deadline(Instant::now())).is_err());
+            let _guard = Flight::enter(k, true, short()).unwrap();
         }
     }
 

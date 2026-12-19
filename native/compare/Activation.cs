@@ -87,6 +87,11 @@ internal static class Activation
                     TestClass(verifyPath, Managed, Embedded, png);
                 }
 
+                // Exercise a cold isolated worker with the exact installed layout.
+                var step = Encoding.ASCII.GetBytes("ISO-10303-21; HEADER; ENDSEC; DATA;" +
+                    "#1=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));" +
+                    "#2=TRIANGULATED_SURFACE_SET('',#1,3,(),(),((1,2,3))); ENDSEC; END-ISO-10303-21;");
+                TestClass(directory, Native, Rust, step);
                 RenderAll(directory);
                 using var process = Process.GetCurrentProcess();
                 _ = Diagnostics.Sample(process);

@@ -27,6 +27,11 @@ internal static class CompoundPreviewTests
         }
         finally { Marshal.ReleaseComObject(root); }
 
+        using (var writer = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+        using (var result = CompoundPreviewExtractor.TryExtract(path))
+        {
+            if (result?.Width != 64) throw new Exception("Compound preview rejected a shared file.");
+        }
         for (var i = 0; i < 10; ++i)
         {
             using var result = CompoundPreviewExtractor.TryExtract(path);

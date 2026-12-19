@@ -110,7 +110,8 @@ $readDefault = {
     param([string]$Path)
     if (Test-Path -LiteralPath $Path) { (Get-Item -LiteralPath $Path).GetValue('') }
 }
-$bindings = @(Get-ThumbnailBindings $routes $progIds $readDefault)
+$sharedIds = Get-SharedThumbnailProgIds $progIds
+$bindings = @(Get-ThumbnailBindings $routes $progIds $readDefault $sharedIds)
 Set-ThumbnailBindings $bindings
 $registeredCount = @($bindings | Where-Object { $_.BackupName.EndsWith('_extension') }).Count
 $preservedCount = $routes.Count - $registeredCount

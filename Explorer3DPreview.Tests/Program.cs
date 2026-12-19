@@ -68,6 +68,7 @@ try
     TestBinary(testDirectory);
     TestInvalid(testDirectory);
     TestAdditionalFormats(testDirectory);
+    TestOffBounds();
     TestStep(testDirectory);
     ComReadStreamTests.Run();
     TestThumbnailProvider(testDirectory);
@@ -193,6 +194,29 @@ static void TestEmbeddedImageDecoder()
     Buffer.BlockCopy(stream.ToArray(), 0, wrapped, 13, (int)stream.Length);
     using var decoded = CompoundPreviewExtractor.DecodeImage(wrapped);
     Assert(decoded is { Width: 64, Height: 48 }, "Embedded preview PNG decoder");
+}
+
+static void TestOffBounds()
+{
+    var random = new Random(152);
+    var invalid = new[] { int.MinValue, -1, MeshFactory.MaxTriangles * 3 + 1, int.MaxValue }
+        .Concat(Enumerable.Range(0, 48).Select(_ => random.Next(100, 1_000_000)));
+    foreach (var n in invalid)
+    {
+        foreach (var data in new[] { $"{n} 0 0", $"0 {n} 0", $"1 1 0\n0 0 0\n{n} 0" })
+        {
+            using var input = new MemoryStream(Encoding.ASCII.GetBytes("OFF\n" + data));
+            try { OffReader.Read(input); throw new Exception("Invalid OFF count accepted."); }
+            catch (InvalidDataException) { }
+        }
+    }
+    for (var n = 3; n < 128; n += random.Next(1, 8))
+    {
+        var text = $"OFF\n{n} 1 0\n" + string.Concat(Enumerable.Range(0, n).Select(i => $"{i} {i%3} 0\n"))
+            + $"{n} " + string.Join(" ", Enumerable.Range(0, n));
+        using var input = new MemoryStream(Encoding.ASCII.GetBytes(text));
+        Assert(OffReader.Read(input).Triangles.Count == n - 2, "OFF generated polygon");
+    }
 }
 
 static void TestAdditionalFormats(string directory)

@@ -7,6 +7,13 @@ internal static class ComReadStreamTests
 {
     internal static void Run()
     {
+        var expired = new TestStream(new byte[8]);
+        try
+        {
+            using var stream = new ComReadStream(expired, 0);
+            throw new InvalidOperationException("Expired stream accepted.");
+        }
+        catch (IOException) { Assert(expired.SeekCalls == 0 && expired.ReadCalls == 0, "expired stream untouched"); }
         TestSeekingAndBoundaries();
         TestShortReads();
         TestSampledStl();

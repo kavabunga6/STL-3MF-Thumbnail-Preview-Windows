@@ -16,7 +16,7 @@
     <SelfContained>false</SelfContained>
     <PublishTrimmed>false</PublishTrimmed>
     <DebugType>embedded</DebugType>
-    <Version>1.5.1</Version>
+    <Version>1.5.2</Version>
     <AssemblyTitle>STL, 3MF &amp; STEP Thumbnail Preview Setup</AssemblyTitle>
     <Product>STL, 3MF &amp; STEP Thumbnail Preview for Windows</Product>
     <Company>STL, 3MF &amp; STEP Thumbnail Preview</Company>
@@ -31,6 +31,8 @@
                       LogicalName="Payload.Explorer3DPreview.dll" />
     <EmbeddedResource Include="..\Explorer3DPreview\bin\x64\$(Configuration)\net6.0-windows\Explorer3DPreview.runtimeconfig.json"
                       LogicalName="Payload.Explorer3DPreview.runtimeconfig.json" />
+    <EmbeddedResource Include="..\artifacts\rust-preview\Explorer3DPreview.Worker.exe.br"
+                      LogicalName="Payload.Explorer3DPreview.Worker.exe.br" />
     <EmbeddedResource Include="..\artifacts\rust-preview\Explorer3DPreview.Native.dll.br"
                       LogicalName="Payload.Explorer3DPreview.Native.dll.br" />
     <EmbeddedResource Include="..\artifacts\rust-preview\Explorer3DPreview.NOTICES.txt"
