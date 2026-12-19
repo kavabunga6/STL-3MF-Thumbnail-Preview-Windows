@@ -4,9 +4,9 @@ Local 3D thumbnails in Windows 10 and 11 File Explorer. The x64 Shell handlers
 return static bitmaps to Explorer's thumbnail cache. They do not launch a CAD
 application, open a viewer, contact a server or change the program that opens a file.
 
-[Download 1.5.0 for Windows x64](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/download/v1.5.0/STL-3MF-Thumbnail-Preview-Windows-1.5.0.exe) ·
-[SHA-256](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/download/v1.5.0/SHA256SUMS.txt) ·
-[Release notes](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/tag/v1.5.0) ·
+[Download 1.5.1 for Windows x64](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/download/v1.5.1/STL-3MF-Thumbnail-Preview-Windows-1.5.1.exe) ·
+[SHA-256](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/download/v1.5.1/SHA256SUMS.txt) ·
+[Release notes](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/tag/v1.5.1) ·
 [Build from source](#build-from-source) · [Русский](#русский)
 
 | G-code toolpaths | 3MF slicer image | STEP assembly | STL, 750k faces |
@@ -42,8 +42,8 @@ not load external textures. See the [native reader limits and architecture](nati
 The installer requires Windows 10 or 11 x64, the [.NET 6 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/6.0)
 and administrator permission. The installer is unsigned. Windows may show an
 unknown publisher warning. You can compare the output of
-`Get-FileHash .\STL-3MF-Thumbnail-Preview-Windows-1.5.0.exe -Algorithm SHA256`
-with the [published checksum](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/download/v1.5.0/SHA256SUMS.txt).
+`Get-FileHash .\STL-3MF-Thumbnail-Preview-Windows-1.5.1.exe -Algorithm SHA256`
+with the [published checksum](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/download/v1.5.1/SHA256SUMS.txt).
 
 1. Run the installer, accept the UAC prompt and choose the file extensions.
    The current installer interface is in Russian. **Рекомендуемые** selects
@@ -94,7 +94,7 @@ dependencies. A prepared tree can use `-Offline`.
 ./scripts/test-native.ps1 -Renders 1000
 ```
 
-The installer is written to `artifacts/STL-3MF-Thumbnail-Preview-Windows-1.5.0.exe`
+The installer is written to `artifacts/STL-3MF-Thumbnail-Preview-Windows-1.5.1.exe`
 with a sibling SHA-256 file. Verification activates the staged DLLs using a
 thread-local manifest. It requires no installation or registry writes.
 `./scripts/build.ps1` builds the unpacked package only.
@@ -120,7 +120,7 @@ JPEG. Если её нет или она повреждена, движок по
 поверхности и расположение деталей сборки. Для SOLIDWORKS и eDrawings
 сохраняется установленный обработчик. Если его нет, используется миниатюра из файла.
 
-[Скачать 1.5.0 для Windows x64](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/download/v1.5.0/STL-3MF-Thumbnail-Preview-Windows-1.5.0.exe) · [Скриншот установщика](docs/images/installer.png)
+[Скачать 1.5.1 для Windows x64](https://github.com/kavabunga6/STL-3MF-Thumbnail-Preview-Windows/releases/download/v1.5.1/STL-3MF-Thumbnail-Preview-Windows-1.5.1.exe) · [Скриншот установщика](docs/images/installer.png)
 
 Для установки нужны Windows 10 или 11 x64 и .NET 6 Desktop Runtime x64. Установщик
 без цифровой подписи. Запустите EXE, подтвердите запрос Windows, отметьте форматы и нажмите **Установить**.

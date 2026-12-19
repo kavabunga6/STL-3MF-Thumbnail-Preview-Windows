@@ -231,3 +231,27 @@ fn malformed_or_empty_step_never_creates_geometry() {
         assert!(read(bad.as_bytes()).is_err());
     }
 }
+
+// Model geometry must not depend on the encoding of an exported label.
+#[test]
+fn legacy_step_labels_do_not_prevent_thumbnails() {
+    let source = b"ISO-10303-21; HEADER;
+      FILE_NAME('legacy.STEP','2026-01-01T00:00:00',(''),(''),'','','');
+      ENDSEC; DATA;
+      #1=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,2.,0.)));
+      #2=TRIANGULATED_SURFACE_SET('',#1,3,(),(1,2,3),((1,2,3)));
+      ENDSEC; END-ISO-10303-21;";
+    let offset = source.windows(6).position(|w| w == b"legacy").unwrap();
+    let mut legacy = source.to_vec();
+    legacy[offset..offset + 6].copy_from_slice(b"\xea\xee\xeb\xfc\xf6\xee");
+    assert!(std::str::from_utf8(&legacy).is_err());
+    let utf8 = read(source).unwrap();
+    let mesh = read(&legacy).unwrap();
+    assert_eq!(mesh.len(), 1);
+    assert_eq!(mesh[0].vertices, utf8[0].vertices);
+
+    // Non-ASCII bytes must still be rejected in structural tokens.
+    let offset = source.windows(3).position(|w| w == b"#1=").unwrap();
+    legacy[offset + 1] = 0xea;
+    assert!(read(&legacy).is_err());
+}

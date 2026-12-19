@@ -16,7 +16,7 @@
     <SelfContained>false</SelfContained>
     <PublishTrimmed>false</PublishTrimmed>
     <DebugType>embedded</DebugType>
-    <Version>1.5.0</Version>
+    <Version>1.5.1</Version>
     <AssemblyTitle>STL, 3MF &amp; STEP Thumbnail Preview Setup</AssemblyTitle>
     <Product>STL, 3MF &amp; STEP Thumbnail Preview for Windows</Product>
     <Company>STL, 3MF &amp; STEP Thumbnail Preview</Company>

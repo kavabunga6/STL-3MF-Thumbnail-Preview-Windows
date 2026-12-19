@@ -27,8 +27,11 @@ pub(super) fn read(data: &[u8]) -> Result<Vec<Face>> {
     if data.len() > MAX_BYTES {
         return Err("STEP exceeds 32 MiB");
     }
-    let text = std::str::from_utf8(data).map_err(|_| "Invalid STEP encoding")?;
-    let ex = p21::parse(text).map_err(|_| "Invalid STEP Part 21 document")?;
+    // Some CAD exporters write local-code-page labels (including FILE_NAME)
+    // as raw bytes. Only those invalid UTF-8 bytes are replaced; the Part 21
+    // parser still validates ASCII geometry tokens, references, and numbers.
+    let text = String::from_utf8_lossy(data);
+    let ex = p21::parse(&text).map_err(|_| "Invalid STEP Part 21 document")?;
     if ex.entities.len() > MAX_ENTITIES || !ex.duplicates.is_empty() {
         return Err("Duplicate or too many STEP entities");
     }

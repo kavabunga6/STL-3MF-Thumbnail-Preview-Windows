@@ -1,5 +1,5 @@
 # Windows PowerShell 5.1 and PowerShell 7. Pure definitions, also used by -Plan.
-$packageVersion = '1.5.0'
+$packageVersion = '1.5.1'
 $nativeClassId = '{A6363CB0-45E3-4E0C-B7E8-35D82D88AC72}'
 $meshClassId = '{16EAEC3D-A095-4F3D-9D29-FEAC9D26520D}'
 $embeddedClassId = '{961034D4-4D2D-4AD2-AE59-0672E6A3AF99}'
